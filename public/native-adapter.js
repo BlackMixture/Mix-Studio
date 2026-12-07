@@ -57,12 +57,14 @@
   function promptAvailable(snapshot, feature) {
     const ai = snapshot?.promptAi;
     // The built-in encoder covers the prompt assistant and image descriptions without an external provider.
-    if (ai?.builtIn === true && ['revise', 'describe', 'autoMotion'].includes(feature)) return ai[feature] === true;
+    if (ai?.builtIn === true && ['revise', 'describe', 'autoMotion', 'enhance'].includes(feature)) return ai[feature] === true;
     return ai?.configured === true && ['ollama', 'lmstudio', 'openai', 'gemini'].includes(ai.provider) && ai[feature === 'describe' ? 'autoMotion' : feature] === true;
   }
   function enhanceAvailable(state, snapshot) {
     if (state.view === 'video' && state.vidEngine === 'ltx_faceid') return false;
     if (state.view === 'create' && state.createMode === 'region') return false;
+    // Klein, Krea 2 Edit and Remix follow the written instruction as is.
+    if (state.view === 'edit' && ['klein9', 'klein4', 'krea2ref', 'krea2remix'].includes(state.editEngine)) return false;
     if (promptAvailable(snapshot, 'enhance')) return ['create', 'edit', 'video'].includes(state.view);
     if (snapshot?.promptAi?.provider && snapshot.promptAi.provider !== 'local') return false;
     return state.view === 'create' && state.createMode === 'image' && state.imageEngine !== 'qwen21' && !(state.createGuideActive && state.createRef);

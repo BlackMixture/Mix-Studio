@@ -8,12 +8,12 @@ const { smartPlanRequest } = require('../lib/native-smart-planner');
 
 const read = (file) => fs.readFileSync(path.join(__dirname, '..', file), 'utf8').replace(/\r\n/g, '\n');
 
-test('the built-in encoder covers the prompt assistant, image descriptions and Auto Motion', () => {
+test('the built-in encoder covers the prompt assistant, image descriptions, Auto Motion and Enhance', () => {
   const off = providerStatus({ provider: 'local' });
   assert.deepEqual([off.configured, off.revise, off.describe, off.builtIn], [false, false, false, false]);
   const on = providerStatus({ provider: 'local' }, true);
-  assert.deepEqual([on.configured, on.revise, on.describe, on.builtIn, on.enhance, on.autoMotion], [false, true, true, true, false, true],
-    'Enhance during a generation still needs an external provider');
+  assert.deepEqual([on.configured, on.revise, on.describe, on.builtIn, on.enhance, on.autoMotion], [false, true, true, true, true, true],
+    'the built-in encoder covers every prompt feature');
   const external = providerStatus({ provider: 'openai', model: 'gpt', apiKey: 'k', label: 'OpenAI' }, true);
   assert.deepEqual([external.configured, external.builtIn, external.revise], [true, false, true], 'a chosen external provider is used instead');
 });
@@ -35,7 +35,9 @@ test('prompt requests go to the built-in encoder when no external provider is ch
   assert.deepEqual(calls[1].imageNames, ['photo.png']);
   assert.equal(calls[1].profileId, 'p1');
   assert.ok(calls.every((call) => typeof call.instruction === 'string' && call.instruction && call.maxTokens > 0));
-  await assert.rejects(ai.run('enhance', { engine: 'krea2', prompt: 'x' }, { profileId: 'p1' }), { code: 'native_prompt_setup' });
+  const enhancedVideo = await ai.run('enhance', { engine: 'ltx25', prompt: 'a fox runs' }, { profileId: 'p1' });
+  assert.equal(enhancedVideo.model, 'Krea 2 text encoder', 'Enhance uses the built-in encoder');
+  await assert.rejects(ai.run('enhance', { engine: 'klein', prompt: 'x' }, { profileId: 'p1' }), /supported native image or video engine/);
   const unavailable = createNativePromptAi({ getProvider: () => ({ provider: 'local' }), resolveInput: async () => '', localAvailable: () => false, localRequest: async () => 'x' });
   await assert.rejects(unavailable.run('revise', { engine: 'krea2', prompt: 'a', changeRequest: 'b' }, { profileId: 'p1' }), { code: 'native_prompt_setup' });
 });
@@ -54,10 +56,14 @@ test('text requests share the planner job without the plan scaffolding', () => {
   assert.match(server, /imageNames: \(imageNames \|\| \[\]\)\.slice\(0, 8\), mode: 'text',/);
   const app = read('public/app.js');
   assert.match(app, /\$\('#createImageToPrompt'\)\.hidden = !NativeAdapter\.promptAvailable\(lastMeta\?\.native, 'describe'\);/);
-  assert.match(read('public/native-adapter.js'), /if \(ai\?\.builtIn === true && \['revise', 'describe', 'autoMotion'\]\.includes\(feature\)\) return ai\[feature\] === true;/);
+  assert.match(read('public/native-adapter.js'), /if \(ai\?\.builtIn === true && \['revise', 'describe', 'autoMotion', 'enhance'\]\.includes\(feature\)\) return ai\[feature\] === true;/);
   const { generationRequest } = require('../lib/native-studio');
   const video = { engine: 'ltx25', prompt: '', refImages: ['first.png'], autoMotionPrompt: true, width: 1280, height: 768 };
   assert.throws(() => generationRequest(video), { code: 'native_prompt_setup' });
   assert.equal(generationRequest(video, { localPromptAi: true }).autoMotionPrompt, true, 'Auto Motion can use the built-in encoder');
-  assert.throws(() => generationRequest({ engine: 'ltx25', prompt: 'x', enhance: true, width: 1280, height: 768 }, { localPromptAi: true }), /Enhance/);
+  const enhanced = { engine: 'ltx25', prompt: 'x', enhance: true, width: 1280, height: 768 };
+  assert.throws(() => generationRequest(enhanced), /Enhance/);
+  assert.equal(generationRequest(enhanced, { localPromptAi: true }).enhance, true, 'Enhance can use the built-in encoder for video');
+  const studio = read('lib/native-studio.js');
+  assert.match(studio, /return localPromptAi === true && \(params\.autoMotionPrompt === true \|\| !\(params\.engine === 'krea2' && !params\.refImages\?\.length\)\);/, 'Krea 2 text-to-image keeps its in-worker Enhance');
 });
