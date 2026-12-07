@@ -40,3 +40,5 @@ Thumbs.db
 dist-desktop/
 .desktop-build/
 .desktop-smoke/
+__pycache__/
+*.pyc

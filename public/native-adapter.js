@@ -137,7 +137,8 @@
     if (!['h3', 'ltx25', 'eros', 'wan'].includes(state.animEngine)) state.animEngine = 'h3';
     if (!['dmd', 'card', 'v5'].includes(state.vidSigma)) state.vidSigma = 'dmd';
     if (!['dmd', 'card', 'v5'].includes(state.animSigma)) state.animSigma = 'dmd';
-    if (state.view === 'create' && !['image', 'region'].includes(state.createMode)) state.createMode = 'image';
+    if (state.view === 'create' && !['image', 'region'].includes(state.createMode)
+      && !(state.createMode === 'smart' && typeof smartModeEnabled === 'function' && smartModeEnabled())) state.createMode = 'image';
     for (const region of state.regions || []) region.enhance = false;
     if (!enhanceAvailable(state, snapshot)) state.enhance = false;
     if (state.createGuideMode !== 'depth') state.createGuideMode = 'image';

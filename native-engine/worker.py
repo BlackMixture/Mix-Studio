@@ -64,8 +64,8 @@ def integer(value, label, minimum, maximum):
 def validate_generation(params):
     if not isinstance(params, dict):
         raise WorkerError("invalid_params", "Generation parameters must be an object.")
-    if params.get("engine") in ("krea2", "qwen", "qwen21", "h3", "ltx25", "ltx_faceid", "ltx25_alpha", "wan", "scail", "smart_mask", "depth_preview", "eros", "upscale", "video_upscale", "video_rtx_upscale", "video_alpha_export", "video_composite", "video_interpolate"):
-        module = __import__({"krea2": "krea2_backend", "qwen": "qwen_backend", "qwen21": "qwen21_backend", "h3": "h3_backend", "ltx25": "ltx25_backend", "ltx_faceid": "faceid_backend", "ltx25_alpha": "ltx25_alpha_backend", "wan": "wan_backend", "scail": "scail_backend", "smart_mask": "smart_mask_backend", "depth_preview": "depth_guide", "eros": "eros_backend", "upscale": "upscale_backend", "video_upscale": "video_upscale_backend", "video_rtx_upscale": "video_rtx_backend", "video_alpha_export": "video_alpha_export_backend", "video_composite": "video_composite_backend", "video_interpolate": "video_interpolate_backend"}[params["engine"]])
+    if params.get("engine") in ("krea2", "qwen", "qwen21", "h3", "ltx25", "ltx_faceid", "ltx25_alpha", "wan", "scail", "smart_mask", "depth_preview", "smart_plan", "eros", "upscale", "video_upscale", "video_rtx_upscale", "video_alpha_export", "video_composite", "video_interpolate"):
+        module = __import__({"krea2": "krea2_backend", "qwen": "qwen_backend", "qwen21": "qwen21_backend", "h3": "h3_backend", "ltx25": "ltx25_backend", "ltx_faceid": "faceid_backend", "ltx25_alpha": "ltx25_alpha_backend", "wan": "wan_backend", "scail": "scail_backend", "smart_mask": "smart_mask_backend", "depth_preview": "depth_guide", "smart_plan": "smart_plan_backend", "eros": "eros_backend", "upscale": "upscale_backend", "video_upscale": "video_upscale_backend", "video_rtx_upscale": "video_rtx_backend", "video_alpha_export": "video_alpha_export_backend", "video_composite": "video_composite_backend", "video_interpolate": "video_interpolate_backend"}[params["engine"]])
         return module.validate(params)
     if params.get("engine", "klein4") != "klein4":
         raise WorkerError("unsupported_engine", "Choose a supported native engine: Krea 2, Qwen Edit, MiniMax H3, LTX 2.5, Wan 2.2, SCAIL 2, 10Eros, image or video upscale, or Klein 4B.")
@@ -171,7 +171,7 @@ def capabilities():
                          "loras": False, "masks": False, "regions": False, "video": False},
                {"id": "krea2", "label": "Krea 2", "textToImage": True, "imageEdit": True,
                 "maxReferenceImages": 1, "steps": 8, "loras": True, "masks": True, "regions": True, "depthGuide": True, "video": False}]
-    for module_name in ("qwen_backend", "qwen21_backend", "h3_backend", "ltx25_backend", "faceid_backend", "ltx25_alpha_backend", "wan_backend", "scail_backend", "smart_mask_backend", "eros_backend", "upscale_backend", "video_upscale_backend", "video_rtx_backend", "video_alpha_export_backend", "video_composite_backend", "video_interpolate_backend"):
+    for module_name in ("qwen_backend", "qwen21_backend", "h3_backend", "ltx25_backend", "faceid_backend", "ltx25_alpha_backend", "wan_backend", "scail_backend", "smart_mask_backend", "smart_plan_backend", "eros_backend", "upscale_backend", "video_upscale_backend", "video_rtx_backend", "video_alpha_export_backend", "video_composite_backend", "video_interpolate_backend"):
         if Path(__file__).with_name(module_name + ".py").is_file():
             module = __import__(module_name)
             if hasattr(module, "capabilities"):
@@ -336,7 +336,7 @@ def tensor_core_job(params):
     if not isinstance(params, dict):
         return False
     engine = params.get("engine", "klein4")
-    return engine in ("krea2", "qwen", "qwen21", "h3", "ltx25", "ltx_faceid", "ltx25_alpha", "wan", "scail", "smart_mask", "depth_preview", "eros", "video_upscale", "video_interpolate") \
+    return engine in ("krea2", "qwen", "qwen21", "h3", "ltx25", "ltx_faceid", "ltx25_alpha", "wan", "scail", "smart_mask", "depth_preview", "smart_plan", "eros", "video_upscale", "video_interpolate") \
         or (engine == "upscale" and params.get("method", "neural") == "seedvr2")
 
 
@@ -363,6 +363,7 @@ class CuratedBackend:
                                            "scail": ("scail_backend", "ScailBackend"),
                                            "smart_mask": ("smart_mask_backend", "SmartMaskBackend"),
                                            "depth_preview": ("depth_guide", "DepthPreviewBackend"),
+                                           "smart_plan": ("smart_plan_backend", "SmartPlanBackend"),
                                            "eros": ("eros_backend", "ErosBackend"),
                                            "video_upscale": ("video_upscale_backend", "VideoUpscaleBackend"),
                                            "video_rtx_upscale": ("video_rtx_backend", "VideoRTXBackend"),
@@ -409,10 +410,10 @@ class CuratedBackend:
             import numpy
             import torch
             engine = params.get("engine", "klein4") if isinstance(params, dict) else "klein4"
-            if engine in ("krea2", "qwen", "qwen21", "h3", "ltx25", "ltx_faceid", "ltx25_alpha", "wan", "scail", "smart_mask", "depth_preview", "eros", "upscale", "video_upscale", "video_rtx_upscale", "video_alpha_export", "video_interpolate"):
+            if engine in ("krea2", "qwen", "qwen21", "h3", "ltx25", "ltx_faceid", "ltx25_alpha", "wan", "scail", "smart_mask", "depth_preview", "smart_plan", "eros", "upscale", "video_upscale", "video_rtx_upscale", "video_alpha_export", "video_interpolate"):
                 import comfy.sd
                 import comfy.sample
-                if engine in ("h3", "ltx25", "ltx_faceid", "ltx25_alpha", "wan", "scail", "smart_mask", "depth_preview", "eros", "video_upscale", "video_interpolate"):
+                if engine in ("h3", "ltx25", "ltx_faceid", "ltx25_alpha", "wan", "scail", "smart_mask", "depth_preview", "smart_plan", "eros", "video_upscale", "video_interpolate"):
                     import av
                 if engine == "upscale":
                     import spandrel

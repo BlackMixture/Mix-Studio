@@ -934,8 +934,13 @@ function experimentalFeaturesEnabled() {
   return state.mediaPreferences.experimentalFeatures === true;
 }
 
+// The built-in engine runs Smart mode with Krea 2 stills and MiniMax H3 clips.
+function nativeSmartModeAvailable() {
+  return nativeBackend() && lastMeta?.features?.['create.smart'] === true;
+}
+
 function smartModeEnabled() {
-  return experimentalFeaturesEnabled() && state.mediaPreferences.smartMode === true;
+  return (experimentalFeaturesEnabled() || nativeSmartModeAvailable()) && state.mediaPreferences.smartMode === true;
 }
 
 function h3ReplaceAvailable() {
@@ -3660,7 +3665,7 @@ function saveMediaPreferences(next) {
     previewFrameRate: normalizedGalleryPreviewFrameRate(next.previewFrameRate),
     previewCache: next.previewCache === true,
     experimentalFeatures: next.experimentalFeatures === true,
-    smartMode: next.experimentalFeatures === true && next.smartMode === true,
+    smartMode: (next.experimentalFeatures === true || nativeSmartModeAvailable()) && next.smartMode === true,
   };
   const key = mediaPreferencesKey();
   if (key) {
@@ -6018,13 +6023,19 @@ async function startSmartRecording() {
 
 function renderSmartFeatureAccess() {
   const experimental = !nativeBackend() && experimentalFeaturesEnabled();
-  const enabled = !nativeBackend() && smartModeEnabled();
+  const enabled = smartModeEnabled();
   $('#openSplats').hidden = !experimental;
   $('#splatModeTab').hidden = !experimental;
   const row = $('#smartModeExperimentalRow');
-  if (row) row.hidden = !experimental;
+  if (row) row.hidden = !(experimental || nativeSmartModeAvailable());
   const toggle = $('#smartModeToggle');
   if (toggle) toggle.setAttribute('aria-checked', String(enabled));
+  // Voice input and plans from reference images are not in the built-in engine yet.
+  const builtIn = nativeBackend();
+  const voice = $('#smartVoiceBtn');
+  if (voice) voice.style.display = builtIn ? 'none' : '';
+  const referenceInputs = document.querySelector('.smart-reference-inputs');
+  if (referenceInputs) referenceInputs.style.display = builtIn ? 'none' : '';
   const tab = $('#createMiddleTab');
   const drawer = $('#drawerMiddleCreate');
   const regionPath = 'M3 3h6v2H5v4H3V3Zm12 0h6v6h-2V5h-4V3ZM3 15h2v4h4v2H3v-6Zm16 0h2v6h-6v-2h4v-4ZM8 8h8v8H8V8Zm2 2v4h4v-4h-4Z';
@@ -6151,7 +6162,7 @@ function resumeGalleryPreviewsAfterPaint() {
 }
 
 function setView(view, opts = {}) {
-  if (nativeBackend() && view === 'create' && opts.createMode && !['image', 'region'].includes(opts.createMode)) opts = { ...opts, createMode: 'image' };
+  if (nativeBackend() && view === 'create' && opts.createMode && !['image', 'region', ...(smartModeEnabled() ? ['smart'] : [])].includes(opts.createMode)) opts = { ...opts, createMode: 'image' };
   const prev = state.view;
   if (view !== 'video' && state.directorOpen) closeDirectorMode();
   if (prev !== view) captureGenerationTuning(generationTuningMode(prev));
@@ -34498,7 +34509,7 @@ async function emptyTrashFromSettings() {
       saveForm();
     }
     if (id === 'smartModeToggle') {
-      if (!experimentalFeaturesEnabled()) return;
+      if (!experimentalFeaturesEnabled() && !nativeSmartModeAvailable()) return;
       state.mediaPreferences.smartMode = enabled;
       renderSmartFeatureAccess();
       setCreateMode(enabled ? 'smart' : 'region');
@@ -40409,6 +40420,7 @@ async function loadMeta(refresh, afterRestart = false) {
     if (afterRestart) query.set('afterRestart', '1');
     const queryString = query.toString();
     lastMeta = await api('/api/meta' + (queryString ? `?${queryString}` : ''));
+    renderSmartFeatureAccess();
     videoFinishingMetadataReady = true;
     renderAppRelease(lastMeta.app || {});
     state.backend = lastMeta.backend === 'native' ? 'native' : 'comfy';

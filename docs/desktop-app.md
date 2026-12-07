@@ -10,13 +10,13 @@ On first launch they pick one of three setups. They can change it later in Setti
 
 | Setup | What it includes | What it installs |
 | --- | --- | --- |
-| Mix Studio (built-in engine) | Krea 2, Qwen Image 2.1 and Qwen Edit, MiniMax H3, LTX 2.5, 10Eros, Wan 2.2, SCAIL (Direct), LTX Face ID, SeedVR2 and neural upscaling, RIFE, alpha video | A private Python and PyTorch. No ComfyUI. |
-| ComfyUI compatibility | Every Mix Studio workflow, including Director, Smart mode, Klein editing, LTX 2.3, Wan Animate 2 and photo to 3D | A private ComfyUI and the nodes each workflow needs. |
+| Mix Studio (built-in engine) | Krea 2, Qwen Image 2.1 and Qwen Edit, MiniMax H3, LTX 2.5, 10Eros, Wan 2.2, SCAIL (Direct), LTX Face ID, SeedVR2 and neural upscaling, RIFE, alpha video, Smart mode | A private Python and PyTorch. No ComfyUI. |
+| ComfyUI compatibility | Every Mix Studio workflow, including Director, Klein editing, LTX 2.3, Wan Animate 2 and photo to 3D | A private ComfyUI and the nodes each workflow needs. |
 | Use an existing setup | Every workflow your ComfyUI supports | Nothing. Connects to your ComfyUI folder or server. |
 
 Models are not bundled. People add folders they already have or download from Models & storage.
 
-Not in the built-in engine yet: Klein editing, Krea 2 reference and Remix, LTX 2.3, LTX video edit, Wan Animate 2, Director, Smart mode, photo to 3D, camera motion guides, 4K output, H3 long context, SCAIL chunked and Infinity modes, image batches and style guidance. The goal is for the built-in engine to cover all of these so the app does not rely on ComfyUI. Until then, ComfyUI compatibility is the fallback.
+Not in the built-in engine yet: Klein editing, Krea 2 reference and Remix, LTX 2.3, LTX video edit, Wan Animate 2, Director, photo to 3D, Smart mode voice input and Smart plans from reference images, camera motion guides, 4K output, H3 long context, SCAIL chunked and Infinity modes, image batches and style guidance. The goal is for the built-in engine to cover all of these so the app does not rely on ComfyUI. Until then, ComfyUI compatibility is the fallback.
 
 ## Run from source
 

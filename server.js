@@ -1214,6 +1214,13 @@ const nativeStudio = nativeEngine ? require('./lib/native-studio').createNativeS
     if (event === 'nativeProgress') {
       const [uiEvent, uiData] = nativeUiCompat.nativeProgressEvent(data); broadcast(uiEvent, uiData);
     }
+    if (context?.smartRunId && (event === 'jobDone' || event === 'jobError')) {
+      const smartJob = { smartRunId: context.smartRunId, smartStepId: context.smartStepId, profileId: context.profileId };
+      if (event === 'jobDone') {
+        completeSmartJob(smartJob, completedItems.map((item) => db.items.find((candidate) => candidate.id === item?.id) || item));
+        saveDb();
+      } else failSmartJob(smartJob, data.message, data.code === 'cancelled');
+    }
     if (event === 'jobDone' && context) {
       nativeUiJobs.delete(data.jobId);
     } else if (event === 'jobError') {
@@ -3525,6 +3532,8 @@ function configuredSmartPlannerLlm() {
   const provider = configuredExternalLlm();
   if (provider.provider !== 'local') return provider;
   const planner = smartPlannerPromptAiConfig(settings);
+  // The built-in planner always uses the selected Krea 2 text encoder.
+  if (nativeStudio) return Object.assign({}, provider, { model: 'Krea 2 text encoder', type: 'krea2', label: 'Built-in planner' });
   return Object.assign({}, provider, {
     model: planner.model,
     type: planner.type,
@@ -3615,8 +3624,8 @@ async function smartReferencesForStep(run, step) {
   return Promise.all(dependencies.map(async (dependency, index) => {
     const item = smartStepResultItems(dependency, run.profileId)[0];
     if (!item?.file) throw new Error(`${dependency.referenceState?.label || 'A required'} reference image is unavailable`);
-    const buffer = await fsp.readFile(path.join(IMAGES, item.file));
-    const comfyName = await uploadToComfy(buffer, `ks_smart_reference_${run.id}_${item.id}_${index + 1}.png`);
+    const comfyName = nativeStudio ? nativeUiCompat.galleryInputName(item.id)
+      : await uploadToComfy(await fsp.readFile(path.join(IMAGES, item.file)), `ks_smart_reference_${run.id}_${item.id}_${index + 1}.png`);
     return {
       name: comfyName,
       label: dependency.referenceState?.referenceTarget || dependency.referenceState?.label || `Reference ${index + 1}`,
@@ -3685,7 +3694,7 @@ async function advanceSmartRun(run) {
     step.jobId = jobId;
     step.status = 'running';
     run.status = 'running';
-    const tracked = jobs.get(jobId);
+    const tracked = jobs.get(jobId) || (nativeStudio ? nativeUiJobs.get(jobId) : null);
     if (tracked) {
       tracked.smartRunId = run.id;
       tracked.smartStepId = step.id;
@@ -4367,6 +4376,15 @@ async function requestSmartPlan(provider, prompt, references, profileId, onProgr
       onProgress(pass, pass === 'repair'
         ? 'Completing missing shots in the local draft…'
         : 'The local model is writing the production plan…');
+      // The built-in engine writes the plan with the Krea 2 text encoder, so no ComfyUI is involved.
+      if (nativeStudio) {
+        return nativeStudio.smartPlan({
+          instruction: schemaInstruction, request: userInput, maxTokens: 8192, seed: Math.floor(Math.random() * 2 ** 31),
+        }, profileId).then((result) => {
+          onProgress(pass, pass === 'repair' ? 'Checking the completed production plan…' : 'Checking the first production draft…', '');
+          return result.text;
+        });
+      }
       return queueTextEnhancement({
         instruction: schemaInstruction,
         userInput,
@@ -8097,7 +8115,8 @@ async function handleApiRequest(req, res, url) {
       return handleNativePromptRoute(req, res, url, route, profile);
     }
     if ((MANAGED_GENERATION_ROUTES.has(route) && route !== '/api/upload')
-      || /^\/api\/(?:comfy|dependencies|setup|smart|director|splats|h3|models\/cleanup|debug|prompt\/local-model)(?:\/|$)/.test(route)) {
+      || route === '/api/smart/transcribe'
+      || /^\/api\/(?:comfy|dependencies|setup|director|splats|h3|models\/cleanup|debug|prompt\/local-model)(?:\/|$)/.test(route)) {
       return json(res, 409, { error: 'This workflow is not yet available in the native engine.', code: 'native_unsupported' });
     }
   } else if (route.startsWith('/api/native/')) return json(res, 409, { error: 'Choose the native engine in desktop setup.', code: 'native_disabled' });
@@ -8168,7 +8187,10 @@ async function handleApiRequest(req, res, url) {
     if (!brief) return json(res, 400, { error: 'Describe what you want Smart mode to create' });
     const references = normalizeSmartReferences(body.references);
     const requestId = smartPlanRequestId(body.requestId) || crypto.randomUUID();
-    const provider = configuredSmartPlannerLlm();
+      const provider = configuredSmartPlannerLlm();
+    if (nativeStudio && references.length) {
+      return json(res, 409, { error: 'Reference images for Smart plans are not available in the built-in engine yet. Remove them and describe the subject in your brief.', code: 'native_unsupported' });
+    }
     const prompt = smartPlanningPrompt(brief, { references });
     const publicProvider = { provider: provider.provider, label: provider.label, model: provider.model };
     const signature = crypto.createHash('sha256').update(JSON.stringify([
@@ -8279,7 +8301,8 @@ async function handleApiRequest(req, res, url) {
       if (existing) return json(res, 200, { run: publicSmartRun(existing), existing: true });
     }
     const now = Date.now();
-    const attentionBackend = normalizeH3AttentionBackend(body.attentionBackend, body.sageAttention);
+    // The built-in engine uses standard attention, so Smart clips must not ask for another backend.
+    const attentionBackend = nativeStudio ? 'standard' : normalizeH3AttentionBackend(body.attentionBackend, body.sageAttention);
     const steps = compileSmartSteps(plan, { attentionBackend }, references);
     const run = {
       id: uid(), profileId: req.profile.id, clientToken: clientToken || uid(),
