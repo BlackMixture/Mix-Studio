@@ -1,0 +1,10 @@
+{
+  "component": "Project Nayuki QR Code generator (official compiled JavaScript)",
+  "source": "https://www.nayuki.io/res/qr-code-generator-library/qrcodegen.js",
+  "project": "https://www.nayuki.io/page/qr-code-generator-library",
+  "retrievedAt": "2026-10-22T09:39:25.918993+00:00",
+  "bytes": 45350,
+  "sha256": "2511bc17f40a3c41d4a0578995db956b38997334d3d20113a5d4dc5c49c69480",
+  "license": "MIT",
+  "changes": "None; exact official compiled JavaScript."
+}

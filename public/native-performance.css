@@ -1,0 +1,29 @@
+#nativePerformanceSettings[hidden], #nativePerformanceSettings [hidden] { display: none !important; }
+#nativePerformanceSettings .settings-note { margin: 0 0 12px; font-size: 11px; line-height: 1.55; }
+.native-memory-options { border: 0; padding: 0; margin: 0; min-width: 0; }
+.native-memory-options label { display: flex; align-items: flex-start; gap: 10px; border: 1px solid var(--line); padding: 12px; border-radius: 12px; margin-bottom: 8px; cursor: pointer; }
+.native-memory-options label:has(input:checked) { background: var(--panel-soft); border-color: var(--ink-soft); }
+.native-memory-options label:has(input:disabled) { cursor: default; }
+.native-memory-options input { accent-color: var(--ink); flex: 0 0 auto; margin: 2px 0 0; width: 15px; height: 15px; }
+.native-memory-options label > span { display: grid; gap: 4px; min-width: 0; }
+.native-memory-options strong { font-size: 12px; color: var(--ink-soft); }
+.native-memory-options small { font-size: 11px; color: var(--muted); line-height: 1.5; }
+.native-memory-advanced { margin: 12px 0; }
+.native-memory-advanced > summary { padding: 8px 0; font-weight: 750; font-size: 11px; color: var(--ink-soft); cursor: pointer; }
+.native-memory-advanced[open] > summary { margin-bottom: 6px; }
+#nativePerformanceSettings input:focus-visible, .native-memory-advanced > summary:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; border-radius: 6px; }
+#nativeMemoryDevice { overflow-wrap: anywhere; }
+#nativeMemoryError { color: var(--danger, #f28b82); }
+.native-memory-release { border-top: 1px solid var(--line); margin-top: 16px; padding-top: 14px; }
+.native-memory-release .action-btn { min-height: 36px; padding: 8px 12px; margin-bottom: 10px; font-size: 11px; }
+.native-memory-release button:disabled { color: var(--muted); cursor: not-allowed; }
+.native-memory-release button:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
+.generation-performance { margin-top: 12px; border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; }
+.generation-performance > summary { font-size: 11px; font-weight: 800; color: var(--ink-soft); cursor: pointer; }
+.generation-performance > summary:focus-visible { outline: 2px solid var(--ink-soft); outline-offset: 3px; border-radius: 5px; }
+.generation-performance dl { display: grid; gap: 6px; margin: 10px 0; }
+.generation-performance dl > div { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; }
+.generation-performance dt { color: var(--muted); }
+.generation-performance dd { margin: 0; text-align: right; color: var(--ink-soft); overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.generation-performance p { color: var(--muted); font-size: 10px; line-height: 1.5; margin: 10px 0; }
+.generation-performance h5 { margin: 14px 0 8px; color: var(--ink-soft); font-size: 11px; }

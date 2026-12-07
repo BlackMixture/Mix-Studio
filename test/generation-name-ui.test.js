@@ -35,7 +35,7 @@ test('saved names participate in library search, sorting, and downloads', () => 
   assert.match(app, /it\.name,[\s\S]*it\.prompt/);
   assert.match(app, /a\.name \|\| a\.file \|\| a\.prompt/);
   assert.match(app, /generationDownloadStem\(it, 'kreastudio'\)/);
-  assert.match(server, /generationFileStem\(item, `generation-\$\{index \+ 1\}`\)/);
+  assert.match(server, /mediaFilename\.stem\(item, \{ file, fallback: `generation-\$\{index \+ 1\}` \}\)/);
 });
 
 test('Preferences can toggle prompt-based names for new files', () => {

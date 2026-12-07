@@ -1,0 +1,40 @@
+.app-license-sheet { z-index: 210; }
+.app-license-panel { width: min(600px, calc(100vw - 24px)); max-height: calc(100dvh - 32px); padding: 24px; overflow-y: auto; background: #0b0d13; }
+.app-license-panel .sheet-title { margin-bottom: 18px; }
+.app-license-panel [hidden] { display: none !important; }
+.app-license-panel p { margin: 10px 0; line-height: 1.55; }
+.app-license-status { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.app-license-status strong { font-size: 16px; }
+.app-license-status small { color: var(--muted); font-size: 12px; }
+.app-license-plans { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin: 20px 0 10px; }
+.app-license-plan { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; min-width: 0; min-height: 130px; padding: 16px 12px; border: 1px solid var(--line-strong); border-radius: 16px; background: #11141b; color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
+.app-license-plan:hover:not(:disabled) { border-color: #a9bacd; background: #1b202b; }
+.app-license-plan:disabled { opacity: 1; cursor: default; color: #9aa4b5; background: #101217; border-color: #252b34; }
+.app-license-plan strong { font-size: 14px; }
+.app-license-plan span { font-size: 17px; font-weight: 750; overflow-wrap: anywhere; }
+.app-license-plan small { font-size: 11px; color: var(--muted); margin-top: auto; }
+.app-license-panel .app-license-note { color: var(--muted); font-size: 12px; }
+.app-license-actions { display: flex; gap: 8px; flex-wrap: wrap; margin: 16px 0; }
+.app-license-actions .action-btn { min-height: 40px; }
+.app-license-activation-details { margin-top: 20px; padding-top: 18px; border-top: 1px solid var(--line); }
+.app-license-activation-details > summary { font-size: 13px; font-weight: 650; cursor: pointer; }
+.app-license-activation { margin-top: 14px; }
+.app-license-activation label { display: block; margin-bottom: 8px; font-size: 13px; font-weight: 650; }
+.app-license-key-row { display: flex; gap: 8px; }
+.app-license-key-row input { flex: 1; min-width: 0; border: 1px solid var(--line-strong); border-radius: 12px; padding: 12px; background: #080a0e; color: var(--ink); font: inherit; }
+.app-license-key-row button { flex-shrink: 0; }
+.app-license-external { display: block; margin: 16px 0; padding: 14px; border: 1px solid #a9bacd; border-radius: 14px; color: #fff; background: #242c3a; text-align: center; text-decoration: none; font-weight: 750; }
+.app-license-error { color: #f2b0a4; font-size: 13px; }
+.app-license-notice { color: var(--ink-soft); font-size: 13px; }
+.app-license-confirm { padding: 14px; border: 1px solid var(--line-strong); border-radius: 14px; margin: 14px 0; }
+.app-license-footer { margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--line); display: flex; gap: 16px; justify-content: space-between; align-items: center; }
+.app-license-footer p { margin: 0; }
+.app-license-panel :is(button, input, a):focus-visible { outline: 2px solid var(--ink-soft); outline-offset: 3px; }
+@media (max-width: 540px) {
+  .app-license-panel { padding: 20px 16px; }
+  .app-license-plans { gap: 6px; }
+  .app-license-plan { padding: 13px 9px; min-height: 132px; }
+  .app-license-plan span { font-size: 14px; }
+  .app-license-plan strong { font-size: 13px; }
+  .app-license-footer { align-items: flex-start; }
+}

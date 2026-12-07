@@ -106,7 +106,7 @@ test('documentation builder has responsive preview and adjustment controls', () 
 
 test('focused videos can export source, generation details, and result in one persistent view', () => {
   assert.match(app, /label: 'Documentation video'/);
-  assert.match(app, /action: \(\) => saveDocumentationVideo\(it, selVideo\)/);
+  assert.match(app, /action: \(\) => saveDocumentationVideo\(item, video\)/);
   assert.match(html, /id="documentationVideoSheet"/);
   assert.match(html, /id="documentationVideoCanvas"/);
   assert.match(app, /function documentationVideoDetails\(item, video, inputMedia = \[\], resultMedia = null\)/);
@@ -195,7 +195,7 @@ test('documentation video recording follows result fps and retains result audio 
 
 test('documentation video recording normalizes native MP4 and retains a WebM fallback', () => {
   const mp4 = app.indexOf("'video/mp4;codecs=avc1.42E01E,mp4a.40.2'");
-  const bareMp4 = app.indexOf("'video/mp4'");
+  const bareMp4 = app.indexOf("'video/mp4'", mp4);
   const webm = app.indexOf("'video/webm;codecs=vp9'");
   assert.ok(mp4 >= 0 && bareMp4 > mp4 && webm > bareMp4);
   assert.match(app, /function convertDocumentationVideoToMp4\(blob, fps, signal\)/);

@@ -24,9 +24,9 @@ test('advanced settings are split into accessible side tabs', () => {
   assert.ok(html.includes('<span>Prompting</span>'));
   assert.ok(html.includes('<span>Mix Packs</span>'));
   const drawer = html.match(/<div class="app-drawer-shell"([\s\S]*?)<\/aside>/)?.[1] || '';
-  const systemPane = html.match(/id="settingsPaneSystem"([\s\S]*?)<\/section>/)?.[1] || '';
+  const systemPane = (html.split('id="settingsPaneSystem"')[1] || '').split('<section class="settings-pane"')[0];
   assert.doesNotMatch(drawer, /Update channel/);
-  assert.match(systemPane, /settings-update-info[\s\S]*id="settingsUpdatesBtn"[\s\S]*Release updates[\s\S]*id="settingsUpdatesStatus"[\s\S]*Installed[\s\S]*id="settingsAppVersion"/);
+  assert.match(systemPane, /settings-update-info[\s\S]*id="settingsUpdatesBtn"[\s\S]*Release updates[\s\S]*id="settingsUpdatesStatus"[\s\S]*Loaded interface[\s\S]*id="settingsAppVersion"/);
   assert.match(app, /renderAppRelease\(lastMeta\.app \|\| \{\}\)/);
 });
 

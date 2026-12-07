@@ -11,6 +11,14 @@ const Analytics = window.KreaAnalytics;
 const SupportPrompt = window.KreaSupportPrompt;
 const ReleaseNotes = window.MixStudioReleaseNotes;
 const H3PromptGuide = window.H3PromptGuide;
+const NativeAdapter = window.MixNativeAdapter;
+const clientUpdates = window.MixClientUpdate.createController({
+  onChange: renderClientUpdate,
+  getSafety: clientReloadSafety,
+  confirm: (message) => askConfirm({ title: 'Reload and discard this mask?', message, confirmLabel: 'Discard mask and reload', cancelLabel: 'Keep editing' }),
+  save: () => saveForm(),
+  reload: () => location.reload(),
+});
 const progressEta = ProgressEta.createProgressEtaTracker();
 const EDIT_MODEL_ORDER_VERSION = 3;
 const DEFAULT_GALLERY_PREVIEW_RESOLUTION = 640;
@@ -25,6 +33,9 @@ const DEFAULT_EDIT_ENGINE_ORDER = Object.freeze(['klein9', 'klein4', 'qwen21', '
 // setup into another profile.
 const workspaceSessionProfileId = localStorage.getItem('ks-profile-id') || '';
 let suppressWorkspaceAutosave = false;
+let workspaceFormRestored = false;
+let generationPreferencesInitialized = false;
+let videoFinishingMetadataReady = false;
 let firstRunTutorialAuthLoaded = false;
 let firstRunTutorialMetaLoaded = false;
 let firstRunTutorialGalleryLoaded = false;
@@ -34,6 +45,7 @@ let firstRunTutorialGalleryLoaded = false;
 /* ------------------------------------------------------------------ */
 
 const state = {
+  backend: 'comfy',
   view: 'create',            // create | video | edit | gallery
   createMode: 'image',       // image | region | smart | video (nested under Create)
   imageEngine: 'krea2',
@@ -61,12 +73,16 @@ const state = {
   editOutpaintMaskOffset: 0,
   editRefSlots: 1,
   editUpscaleEnabled: false,
+  editUpscaleMethod: 'seedvr2',
+  editUpscaleScale: 2,
   editUpscaleResolution: 2160,
   editUpscaleProfile: 'sharp',
   editUpscaleNoise: 'low',
   editUpscaleExpanded: false,
   editSequential: false,
   createUpscaleEnabled: false,
+  createUpscaleMethod: 'seedvr2',
+  createUpscaleScale: 2,
   createUpscaleResolution: 2160,
   createUpscaleProfile: 'sharp',
   createUpscaleNoise: 'low',
@@ -155,6 +171,8 @@ const state = {
   vidWanAnimate2IdentityStrength: 1,
   vidWanAnimate2MotionStrength: 1,
   vidWanQuality: false,
+  videoFinishing: { alphaMatte: false, upscale: 'none' },
+  alphaProcessModelMode: 'configured',
   vidLtx25Quality: false,
   h3PromptStructure: null,    // fingerprint + frame/reference context from the last validated rewrite
   directorOpen: false,
@@ -392,7 +410,7 @@ const ANGLE_EDIT_ENGINES = new Set(['klein4', 'klein9', 'qwen']);
 const SEQUENTIAL_EDIT_ENGINES = new Set(['klein4', 'klein9', 'qwen', 'krea2ref', 'krea2remix']);
 const EDIT_MASK_ENGINES = new Set(['klein4', 'klein9', 'qwen', 'krea2']);
 const EDIT_FEATURES = { klein4: 'edit.klein4', klein9: 'edit.klein9', qwen21: 'edit.qwen21', qwen: 'edit.qwen', krea2: 'edit.krea2', krea2ref: 'edit.krea2ref', krea2remix: 'edit.krea2remix' };
-const VIDEO_FEATURES = { ltx: 'video.ltx', ltx25: 'video.ltx25', h3: 'video.h3', 'ltx-edit': 'video.ltxEdit', eros: 'video.eros', wan: 'video.wan', 'wan-animate2': 'video.wanAnimate2', scail: 'video.scail' };
+const VIDEO_FEATURES = { ltx_faceid: 'video.ltxFaceId', ltx: 'video.ltx', ltx25: 'video.ltx25', h3: 'video.h3', 'ltx-edit': 'video.ltxEdit', eros: 'video.eros', wan: 'video.wan', 'wan-animate2': 'video.wanAnimate2', scail: 'video.scail' };
 const VIDEO_ENGINES = Object.keys(VIDEO_FEATURES);
 
 function normalizeEngineOrder(order, engines) {
@@ -406,7 +424,8 @@ function promoteEngineDefault(order, preferred, engines) {
   return [preferred, ...normalized.filter((engine) => engine !== preferred)];
 }
 
-function featureEnabled(key) { return state.features[key] !== false; }
+function nativeBackend() { return state.backend === 'native'; }
+function featureEnabled(key) { if (key === 'video.ltxFaceId' && !nativeBackend()) return false; return (!nativeBackend() || NativeAdapter.feature(key, lastMeta?.native)) && state.features[key] !== false; }
 function enabledEditEngines() { return normalizeEngineOrder(state.editEngineOrder, EDIT_ENGINES).filter((engine) => featureEnabled(EDIT_FEATURES[engine])); }
 function enabledVideoEngines() { return normalizeEngineOrder(state.videoEngineOrder, VIDEO_ENGINES).filter((engine) => featureEnabled(VIDEO_FEATURES[engine])); }
 function videoEngineCapability(engine) {
@@ -433,7 +452,209 @@ function applyVideoCapability(button) {
   }
   button.dataset.capabilityReason = capability.reason || '';
 }
-function supportsCurrentEditAngles() { return state.view === 'edit' && ANGLE_EDIT_ENGINES.has(state.editEngine); }
+// In the built-in engine the angle tool works with Klein, where it is written into the prompt. Qwen Edit needs its angles LoRA.
+function supportsCurrentEditAngles() { return state.view === 'edit' && ANGLE_EDIT_ENGINES.has(state.editEngine) && (!nativeBackend() || state.editEngine !== 'qwen'); }
+
+function nativeSelection() { return NativeAdapter.selection(state); }
+function nativeReadiness() { return NativeAdapter.readiness(lastMeta?.native, nativeSelection()); }
+function openNativeModels() { return window.MixNativeModels?.open(nativeSelection()); }
+function nativeVideoUpscaleAvailable() { return lastMeta?.native?.capabilities?.videoUpscale === true; }
+function nativeAlphaAvailable() { return lastMeta?.native?.capabilities?.alphaMatte === true; }
+function nativeInterpolationAvailable() { return lastMeta?.native?.capabilities?.videoInterpolation === true; }
+function nativeRtxVideoAvailable() { return lastMeta?.native?.capabilities?.videoRtxUpscale === true; }
+function videoComparisonAvailable(video) {
+  const info = video?.info || {};
+  return info.engine === 'scail' && !!info.driveVideoName && !info.composite
+    && (!nativeBackend() || (!info.processed && !info.transparent && !info.alphaMatte && lastMeta?.native?.capabilities?.videoComposite === true));
+}
+async function createVideoComparison(item, video, fromViewer = false) {
+  const profileId = state.profile?.id;
+  try {
+    toast('Building side-by-side comparison…');
+    const result = await api('/api/composite', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: item.id, videoId: video.id }),
+    });
+    if (profileId !== state.profile?.id) return;
+    if (result.existing && result.videoId) {
+      await refreshGallery(true);
+      if (profileId !== state.profile?.id) return;
+      openLightbox(item.id, result.videoId);
+      return;
+    }
+    if (!result.jobId) throw new Error('The comparison could not be queued. Try again.');
+    state.activeJobs.add(result.jobId);
+    $('#genLbl').textContent = genLabel();
+    queueRefreshSoon();
+    if (fromViewer) closeLightbox();
+  } catch (error) { if (profileId === state.profile?.id) toast(error.message, true); }
+}
+function scailMotionAvailable() { return featureEnabled('video.scail') && videoEngineSupported('scail'); }
+function isAlphaVideo(video) { return !!(video?.info?.alphaMatte || video?.info?.processed === 'alpha' || video?.info?.nativeParams?.engine === 'ltx25_alpha'); }
+
+function videoFinishingCapabilities() { return videoFinishingMetadataReady ? lastMeta?.native?.capabilities || lastMeta?.capabilities || {} : {}; }
+function videoFinishingRequestValue(animate = false) {
+  const value = window.MixVideoFinishing?.normalize(state.videoFinishing) || { alphaMatte: false, upscale: 'none' };
+  delete value.interpolate;
+  if (nativeBackend() && !animate && state.vidSmooth > 1) value.interpolate = state.vidSmooth;
+  if (!nativeBackend()) delete value.alphaModelMode;
+  return value;
+}
+function currentVideoFinishingRequest(animate = false) {
+  const engine = animate ? state.animEngine : state.vidEngine;
+  const source = animate ? state.animateTarget : state.vidRef;
+  const h3Size = !animate && engine === 'h3' ? h3CurrentDimensions() : null;
+  const scailSize = engine === 'scail' && nativeBackend() ? NativeAdapter.scailDimensions(source?.w || state.width, source?.h || state.height) : null;
+  return { engine, native: nativeBackend(), fromGallery: animate, seconds: Number($(animate ? '#animDur' : '#vidDur').value) || 5,
+    width: animate ? source?.width : scailSize?.width || h3Size?.width || (engine === 'wan' && source ? source.w : state.width),
+    height: animate ? source?.height : scailSize?.height || h3Size?.height || (engine === 'wan' && source ? source.h : state.height),
+    ...(engine === 'scail' ? { scailFps: state.vidScailFps,
+      driveDurSeconds: state.vidDrive?.dur ? Math.max(0.5, (state.vidDrive.trimEnd || state.vidDrive.dur) - (state.vidDrive.trimStart || 0)) : undefined } : {}),
+    fourK: $(animate ? '#anim4k' : '#vid4k').classList.contains('active'), videoFinishing: videoFinishingRequestValue(animate) };
+}
+function renderVideoFinishing() {
+  const tools = window.MixVideoFinishing; if (!tools) return;
+  const capabilities = videoFinishingCapabilities(), value = tools.normalize(state.videoFinishing);
+  for (const prefix of ['vid', 'anim']) {
+    const alpha = $('#' + prefix + 'FinishAlpha'), rtx = $('#' + prefix + 'FinishRtx');
+    if (!alpha || !rtx) continue;
+    const modelChoice = $('#' + prefix + 'AlphaModelChoice');
+    modelChoice.hidden = !nativeBackend() || !value.alphaMatte || !capabilities.alphaModelModes?.includes('int8');
+    modelChoice.querySelector('.alpha-model-options').dataset.mode = value.alphaModelMode || 'configured';
+    modelChoice.querySelectorAll('[data-alpha-model-mode]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.alphaModelMode === (value.alphaModelMode || 'configured'))));
+    alpha.checked = value.alphaMatte; rtx.checked = value.upscale === 'rtx';
+    alpha.disabled = capabilities.alphaMatte !== true && !value.alphaMatte;
+    rtx.disabled = capabilities.videoRtxUpscale !== true && value.upscale !== 'rtx';
+    $('#' + prefix + 'FinishRtxHint').textContent = capabilities.videoRtxUpscale === true ? 'Upscale the original video 2×' : 'Unavailable on this computer';
+    const result = tools.preflight(currentVideoFinishingRequest(prefix === 'anim'), capabilities);
+    const note = $('#' + prefix + 'FinishingNote');
+    note.textContent = result.errors.join(' ') || (value.alphaMatte ? `Original → ${result.selected.interpolate ? 'Smooth → ' : ''}alpha matte → optional upscale. Up to ${tools.alphaMaxFrames(capabilities)} frames${capabilities.alphaMatteAutoResize === true ? '; the matte matches your original dimensions' : ' and 1920 × 1088'}.${result.frames > 145 ? ' Longer clips process in overlapping sections.' : ''}` : 'Each result stays in your gallery. Original files are kept.');
+    note.dataset.invalid = String(!result.ready);
+    $('#' + prefix + 'FinishingSummary').textContent = [result.selected.interpolate && `Smooth ${result.selected.interpolate}×`, value.alphaMatte && (value.alphaModelMode === 'int8' && nativeBackend() ? 'Alpha INT8' : 'Alpha'), value.upscale === 'rtx' && 'RTX 2×'].filter(Boolean).join(' + ') || 'Off';
+  }
+}
+async function ensureVideoFinishing(request) {
+  const tools = window.MixVideoFinishing; if (!tools) return true;
+  const result = tools.preflight({ ...request, native: nativeBackend() }, videoFinishingCapabilities());
+  if (!result.ready) { toast(result.errors[0], true); return false; }
+  if (result.selected.interpolate && nativeBackend() && !NativeAdapter.readiness(lastMeta?.native, { engine: 'rife' }).ready) {
+    await window.MixNativeModels?.open({ engine: 'rife' }); return false;
+  }
+  const choice = { engine: 'ltx25_alpha', ...(result.selected.alphaModelMode ? { alphaModelMode: result.selected.alphaModelMode } : {}) };
+  if (result.selected.alphaMatte && nativeBackend() && !NativeAdapter.readiness(lastMeta?.native, choice).ready) {
+    await window.MixNativeModels?.open(choice); return false;
+  }
+  return true;
+}
+for (const prefix of ['vid', 'anim']) {
+  for (const kind of ['Alpha', 'Rtx']) $('#' + prefix + 'Finish' + kind)?.addEventListener('change', (event) => {
+    state.videoFinishing = { ...state.videoFinishing, ...(kind === 'Alpha' ? { alphaMatte: event.target.checked } : { upscale: event.target.checked ? 'rtx' : 'none' }) };
+    renderVideoFinishing(); saveForm();
+  });
+  $('#' + prefix + 'AlphaModelChoice')?.querySelectorAll('[data-alpha-model-mode]').forEach(button => button.addEventListener('click', () => {
+    if (!nativeBackend() || !videoFinishingCapabilities().alphaModelModes?.includes('int8')) return;
+    state.videoFinishing = { ...state.videoFinishing, alphaModelMode: button.dataset.alphaModelMode === 'int8' ? 'int8' : 'configured' };
+    renderVideoFinishing(); saveForm();
+  }));
+  $('#' + prefix + 'Dur')?.addEventListener('input', renderVideoFinishing);
+}
+
+function applyNativePreferences(tab = '') {
+  if (!nativeBackend()) return;
+  $$('[data-settings-model-section], [data-settings-preference-section="system-installation"], [data-settings-preference-section="system-hardware"], [data-settings-preference-section="prompting-advanced"], [data-settings-preference-section="video-post-processing"]').forEach((element) => { element.hidden = true; });
+  for (const id of ['modelCleanup', 'sparkAccessCard', 'openSplats', 'splatSetupCard', 'smartModeExperimentalRow']) {
+    const element = $('#' + id); if (element) element.hidden = true;
+  }
+  for (const id of ['setComfy', 'defaultVideoMotion']) {
+    const field = $('#' + id)?.closest('.field'); if (field) field.hidden = true;
+  }
+  const password = $('#galleryPasswordInput');
+  if (password) { password.disabled = !state.profileIsOwner; const field = password.closest('.field'); if (field) field.hidden = !state.profileIsOwner; }
+  const filenames = $('#setSmartFilenames'); if (filenames) filenames.disabled = !state.profileIsOwner;
+  const phoneCopy = $('#phoneAccessSettingsCopy'); if (phoneCopy) phoneCopy.textContent = 'Private Tailscale access from your phone.';
+  const accessCopy = $('[data-settings-preference-section="system-access"] summary small');
+  if (accessCopy) accessCopy.textContent = 'Phone access and gallery security';
+  const promptSettings = $('[data-settings-preference-section="prompting-external"]');
+  if (promptSettings) promptSettings.hidden = !lastMeta?.native?.promptAi;
+  const promptingCopy = $('#settingsPaneSuggestions .settings-pane-head p');
+  if (promptingCopy) promptingCopy.textContent = lastMeta?.native?.promptAi ? 'Prompt AI, LoRA suggestions, and prompt preferences.' : 'LoRA suggestions and prompt preferences.';
+  for (const id of ['defaultCreateSteps', 'defaultEditSteps', 'defaultKrea2EditSteps']) { const control = $('#' + id); if (control) control.max = '16'; }
+  for (const id of ['defaultCreateCfg', 'defaultEditCfg', 'defaultKrea2EditCfg']) { const control = $('#' + id); if (control) control.max = '20'; }
+  const duration = $('#defaultVideoDuration'); if (duration) duration.max = '15';
+  for (const id of ['settingsPaneImage', 'settingsPaneVideo']) {
+    const copy = $('#' + id + ' .settings-pane-head p');
+    if (copy) copy.textContent = 'Choose existing model files and folders in Models & storage.';
+  }
+  const action = $('#settingsNativeModels');
+  if (action) {
+    action.hidden = false;
+    if (tab === 'image' || tab === 'video') {
+      const pane = $(tab === 'video' ? '#settingsPaneVideo' : '#settingsPaneImage');
+      if (pane && action.parentElement !== pane) pane.querySelector('.settings-pane-head')?.after(action);
+    }
+  }
+}
+
+function applyNativeDepthControls() {
+  if (!nativeBackend()) return;
+  const buttons = $$('[data-guide-mode]');
+  buttons.forEach(button => {
+    const depth = button.dataset.guideMode === 'depth', available = NativeAdapter.depthAvailable(lastMeta?.native);
+    button.hidden = depth && !available && state.createGuideMode !== 'depth';
+    button.disabled = depth && !available;
+    if (depth) button.title = available ? 'Guide composition with scene depth' : 'Depth guidance is unavailable. Check setup and depth models.';
+  });
+  $('#createImageGuideModes').style.gridTemplateColumns = `repeat(${Math.max(1, buttons.filter(button => !button.hidden).length)}, minmax(0, 1fr))`;
+  $('#createDepthPreviewBtn').hidden = !(state.createGuideMode === 'depth' && state.createRef && NativeAdapter.depthAvailable(lastMeta?.native, true));
+}
+function applyNativeControls() {
+  if (!nativeBackend()) return;
+  if (state.directorOpen) closeDirectorMode();
+  NativeAdapter.normalize(state, lastMeta?.native);
+  if (!['krea2', 'krea2ref', 'krea2remix', 'klein9', 'klein4', 'qwen', 'qwen21'].includes(state.editEngine)) switchEditEngine('krea2');
+  document.documentElement.dataset.backend = 'native';
+  applyNativePreferences();
+  const hidden = ['splatModeTab', 'regionEnhanceBtn',
+    'vidH3LongContextPanel', 'vidH3LongContextToggle', 'vid4k',
+    'vidH3AttentionField', 'vidFreeField', 'directorModelOption', 'directorModeBtn', 'dependencyManagerCard', 'sam3DependencyCard',
+    'vidH3PromptGuideRewrite', 'strengthHuntBtn'];
+  for (const id of hidden) { const element = $('#' + id); if (element) element.hidden = true; }
+  for (const id of ['promptAssistantBtn', 'videoPromptAssistantBtn']) { const button = $('#' + id); if (button) button.hidden = !NativeAdapter.promptAvailable(lastMeta?.native, 'revise'); }
+  $('#createImageToPrompt').hidden = !NativeAdapter.promptAvailable(lastMeta?.native, 'describe');
+  $('#vidMotionPromptBtn').hidden = !NativeAdapter.promptAvailable(lastMeta?.native, 'describe');
+  $('#vidMotionPromptRow').hidden = !NativeAdapter.promptAvailable(lastMeta?.native, 'autoMotion') || !state.vidRef || ['scail', 'ltx-edit', 'wan-animate2'].includes(state.vidEngine) || h3ReferenceModeActive();
+  $('#kreaMaskSmartMode').hidden = !NativeAdapter.smartSelectAvailable(lastMeta?.native);
+  $('#kreaMaskSmartControls').hidden = state.kreaMaskTool !== 'smart' || !NativeAdapter.smartSelectAvailable(lastMeta?.native);
+  $$('[data-director-entry], [data-create-mode="smart"], [data-create-mode="splat"]').forEach((element) => { element.hidden = true; });
+  renderVideoFpsChoices();
+  applyNativeDepthControls();
+  for (const id of ['createMiddleTab', 'drawerMiddleCreate']) { const element = $('#' + id); if (element) element.hidden = false; }
+  $$('[data-sig="custom"]').forEach((element) => { element.hidden = true; });
+  $$('[data-h3-xl]').forEach((element) => { element.hidden = true; });
+  $$('#imageEngineRow [data-image-engine]').forEach((element) => { element.hidden = !featureEnabled('image.' + element.dataset.imageEngine); });
+  const editOption = $('#editEngineRow [data-engine="krea2"]');
+  if (editOption) {
+    editOption.dataset.taskLabel = 'Image edits and inpainting';
+    const detail = editOption.querySelector('small'); if (detail) detail.textContent = 'Image edits and inpainting';
+  }
+  if (state.view === 'edit') {
+    renderEditModelSummary();
+    const area = $('#editAspectControl'); if (area) area.hidden = !editOutpaintActive() && supportsCurrentEditMask() && hasEditMask();
+  }
+  $('#vid4k')?.classList.remove('active');
+  if (!editOutpaintActive()) $('#editComposite')?.setAttribute('aria-pressed', 'false');
+  renderEnhance();
+  const limit = $('#batchInput'); if (limit) { limit.max = '8'; if (Number(limit.value) > 8) limit.value = '8'; }
+  const h3Header = $('#vidH3ReferencePanel .h3-reference-head b');
+  if (h3Header) h3Header.textContent = 'Reference inputs';
+  const h3Copy = $('#vidH3ReferencePanel .h3-reference-head small');
+  if (h3Copy) h3Copy.textContent = 'Images, videos, and audio · up to 12 inputs · clips up to 15 seconds';
+  if (state.view === 'video' && ['ltx25', 'eros', 'ltx_faceid'].includes(state.vidEngine)) {
+    Object.assign(state, state.vidEngine === 'ltx_faceid' ? NativeAdapter.faceIdDimensions(state.width, state.height) : NativeAdapter.videoDimensions(state.width, state.height));
+    renderDims();
+    const summary = $('#vidQualitySummary'); if (summary && state.vidEngine === 'ltx25') summary.textContent = videoQualityActive()
+      ? '30 guided + 3 refine · full BF16' : '8 base + 3 refine steps · distilled';
+  }
+}
 
 function renderFeatureVisibility() {
   applySavedEngineOrders();
@@ -528,10 +749,14 @@ $('#errorDetailCopy').addEventListener('click', async () => {
 });
 
 async function api(path, opts) {
+  const finish = !['GET', 'HEAD'].includes(String(opts?.method || 'GET').toUpperCase()) ? clientUpdates.beginOperation() : null;
+  try {
   const res = await fetch(path, opts);
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
     if (res.status === 401 && data.code === 'auth') showProfileGate();
+    if (res.status === 402 && data.code === 'license_required') void window.MixAppLicense?.open();
+    if (res.status === 403 && data.code === 'supporter_required') void window.MixSupporter?.open();
     const error = new Error(data.error || `${path} failed (${res.status})`);
     error.code = data.code || '';
     error.status = res.status;
@@ -542,6 +767,7 @@ async function api(path, opts) {
   if (Analytics) Analytics.trackGenerationRequest(path, opts);
   if (SupportPrompt) SupportPrompt.recordGenerationRequest(path);
   return data;
+  } finally { finish?.(); }
 }
 
 // A preflight enhancement status has no ComfyUI job ID yet. Keep it local to
@@ -551,10 +777,68 @@ let generationPreflightRequests = 0;
 async function generationApi(path, opts) {
   generationPreflightRequests += 1;
   try {
-    return await api(path, opts);
+    return await nativeGenerationRequest(path, opts);
   } finally {
     generationPreflightRequests = Math.max(0, generationPreflightRequests - 1);
   }
+}
+
+let nativeEstimateRequest = null;
+let nativeTimingDisplayJob = null;
+const nativeTimingTicker = NativeAdapter.createTimingTicker({
+  isActive: (id, data) => nativeBackend() && (state.activeJobs.has(id) || (data.engine === 'upscale' && state.upscaling.size > 0)),
+  profile: () => state.profile?.id || '',
+  onTick: (data) => {
+    for (const label of $$('[data-native-timing-job]')) {
+      if (label.dataset.nativeTimingJob === data.jobId) label.textContent = `${label.dataset.nativeTimingLabel} - ${nativeTimingText(data)}`;
+    }
+    if (nativeTimingDisplayJob !== data.jobId) return;
+    const update = { ...data, timingTick: true };
+    if (data.timingMode === 'progress') renderGenerationProgress(update);
+    else if (data.timingMode === 'status') renderGenerationStatus(update);
+  },
+});
+
+function rememberNativeTiming(data, mode) {
+  if (!nativeBackend() || data.timingTick) return;
+  nativeTimingTicker.record({ ...data, timingMode: mode });
+  if (state.activeJobs.has(data.jobId)) nativeTimingDisplayJob = data.jobId;
+}
+
+function nativeTimingText(value, estimateOnly = false) {
+  if (!value) return '';
+  const parts = [];
+  if (!estimateOnly && Number.isFinite(value.elapsedMs) && value.elapsedMs >= 0) parts.push(`${formatDuration(value.elapsedMs)} elapsed`);
+  const remaining = estimateOnly ? value.estimatedDurationMs : value.remainingMs;
+  if (Number.isFinite(remaining) && remaining > 0) {
+    parts.push(estimateOnly ? `Estimated ${formatDuration(remaining)}`
+      : `about ${formatDuration(remaining)} left${value.estimateScope === 'stage' ? ' in this stage' : ''}`);
+  }
+  return parts.join(' · ');
+}
+
+async function nativeGenerationRequest(path, opts) {
+  if (nativeBackend() && ['/api/generate', '/api/animate', '/api/upscale', '/api/video/upscale', '/api/video/alpha'].includes(path)) {
+    try {
+      const request = JSON.parse(opts.body);
+      const key = JSON.stringify([path, { ...request, seed: undefined }]);
+      if (!nativeEstimateRequest || nativeEstimateRequest.key !== key || Date.now() - nativeEstimateRequest.at > 5000) {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 2000);
+        nativeEstimateRequest = { key, at: Date.now(), promise: api('/api/native/estimate', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: controller.signal,
+          body: JSON.stringify({ route: path, request }),
+        }).catch(() => null).finally(() => clearTimeout(timer)) };
+      }
+      const result = await nativeEstimateRequest.promise;
+      const text = nativeTimingText(result?.estimate, true);
+      if (text && generationPreflightRequests > 0 && !state.activeJobs.size) {
+        $('#livePct').textContent = text; $('#livePct').title = 'Based on similar completed generations on this computer';
+        $('#desktopStageStatus').textContent = text;
+      }
+    } catch { /* Missing timing history or a failed estimate must not prevent generation. */ }
+  }
+  return api(path, opts);
 }
 
 function isJobCancellation(error) {
@@ -646,11 +930,17 @@ function h3ReferenceBackedMode(mode = state.vidH3Mode) {
 }
 
 function experimentalFeaturesEnabled() {
+  if (nativeBackend()) return false;
   return state.mediaPreferences.experimentalFeatures === true;
 }
 
+// The built-in engine runs Smart mode with Krea 2 stills and MiniMax H3 clips.
+function nativeSmartModeAvailable() {
+  return nativeBackend() && lastMeta?.features?.['create.smart'] === true;
+}
+
 function smartModeEnabled() {
-  return experimentalFeaturesEnabled() && state.mediaPreferences.smartMode === true;
+  return (experimentalFeaturesEnabled() || nativeSmartModeAvailable()) && state.mediaPreferences.smartMode === true;
 }
 
 function h3ReplaceAvailable() {
@@ -1591,6 +1881,9 @@ function avatarHtml(p, cls, idx) {
 }
 
 async function showProfileGate() {
+  cancelFaceSelectionRequest();
+  cancelSmartMaskRequest();
+  clearCreateDepthPreview();
   if (profileGateOpen) return;
   profileGateOpen = true;
   $('#profileGate').hidden = false;
@@ -1732,6 +2025,10 @@ $('#profileBtn').addEventListener('click', () => {
 });
 
 async function switchProfile() {
+  cancelFaceSelectionRequest();
+  cancelSmartMaskRequest();
+  clearCreateDepthPreview();
+  nativeTimingTicker.clear();
   saveForm();
   try { await api('/api/logout', { method: 'POST' }); } catch { /* noop */ }
   localStorage.removeItem('ks-profile-id');
@@ -1887,6 +2184,7 @@ async function openProfileManage() {
 async function checkAuth() {
   try {
     const me = await api('/api/me');
+    if (state.profile?.id && state.profile.id !== me.profile.id) { cancelFaceSelectionRequest(); cancelSmartMaskRequest(); clearCreateDepthPreview(); }
     state.profile = me.profile;
     if (localStorage.getItem('ks-profile-id') !== me.profile.id) {
       // Cookie changed (another tab / new sign-in): reload under the right key
@@ -1895,6 +2193,9 @@ async function checkAuth() {
       reloadWithoutWorkspaceAutosave();
       return;
     }
+    // Bind the initial gallery request to the resolved profile. Starting it
+    // before /api/me returns makes the profile guard discard a valid response.
+    void refreshGallery(true);
     try {
       const all = await fetch('/api/profiles').then((x) => x.json());
       state.profileIsOwner = !!(all.profiles && all.profiles[0] && all.profiles[0].id === me.profile.id);
@@ -1902,7 +2203,7 @@ async function checkAuth() {
     renderProfileChip();
     renderAppUpdateAccess();
     loadMediaPreferences();
-    await loadUserPreferences();
+    await loadUserPreferences({ initializeGeneration: true });
     await loadOfficialRelease({ notify: true });
   } catch {
     renderAppUpdateAccess(); // 401 -> api() already opened the gate
@@ -2283,7 +2584,7 @@ function renderOfficialRelease() {
   drawerButton.hidden = !latest;
   $('#updatesUnreadDot').hidden = !unread;
   drawerButton.classList.toggle('has-unread', unread);
-  $('#topbarUpdateBtn').hidden = !state.officialReleaseUpdateAvailable;
+  renderClientUpdate();
   $('#profileUpdateBadge').hidden = !state.officialReleaseUpdateAvailable;
   $('#updateNoticeInstall').hidden = !state.profileIsOwner || !state.officialReleaseUpdateAvailable;
 
@@ -2312,6 +2613,13 @@ function renderOfficialRelease() {
   }
 
   if (!latest) {
+    if (state.desktopUpdater) {
+      setReleaseStatus('Managed by the desktop app', 'current');
+      list.textContent = 'Open Mix Studio → Setup and Updates in the application menu to check for desktop updates.';
+      actions.hidden = true;
+      installStatus.textContent = '';
+      return;
+    }
     setReleaseStatus('No public releases yet', 'current');
     list.textContent = state.releaseChannel === 'development' ? 'Development mode updates the configured Git branch. Use Update app in the menu.' : 'No release is available for this channel.';
     actions.hidden = true;
@@ -2389,6 +2697,7 @@ function showSystemUpdateNotification(release) {
 }
 
 function receiveOfficialRelease(result, options = {}) {
+  if (result?.updater === 'desktop') state.desktopUpdater = true;
   const previousId = officialReleaseId();
   state.officialRelease = result?.latest || null;
   state.officialInstalledVersion = String(result?.installedVersion || '');
@@ -2412,7 +2721,7 @@ async function loadOfficialRelease(options = {}) {
     const result = await api('/api/releases/latest');
     state.releaseChannel = result.channel || 'stable';
     $('#updateChannel').value = state.releaseChannel;
-    $('#updateChannel').disabled = !state.profileIsOwner;
+    $('#updateChannel').disabled = !state.profileIsOwner || result.updater === 'desktop';
     $('#copyUpdateDiagnostics').hidden = !state.profileIsOwner;
     receiveOfficialRelease(result, options);
     renderUpdateNotificationPreference();
@@ -2427,6 +2736,7 @@ async function openUpdatesSheet() {
   closeAppDrawer();
   $('#settingsSheet').classList.remove('show');
   $('#updatesSheet').classList.add('show');
+  renderClientUpdate();
   if (state.profile && ['idle', 'error'].includes(state.officialReleaseCheckState)) await loadOfficialRelease();
   markLatestReleaseSeen();
   renderUpdateNotificationPreference();
@@ -2434,7 +2744,9 @@ async function openUpdatesSheet() {
 
 $('#updatesBtn').addEventListener('click', openUpdatesSheet);
 $('#settingsUpdatesBtn').addEventListener('click', openUpdatesSheet);
-$('#topbarUpdateBtn').addEventListener('click', () => showOfficialReleaseNotice(latestOfficialRelease(), { force: true }));
+$('#topbarUpdateBtn').addEventListener('click', () => clientUpdates.state().pending
+  ? openUpdatesSheet() : showOfficialReleaseNotice(latestOfficialRelease(), { force: true }));
+$('#clientReloadBtn').addEventListener('click', () => clientUpdates.requestReload());
 $('#updatesHighlightsBtn').addEventListener('click', () => {
   $('#updatesSheet').classList.remove('show');
   syncSheetScrollLock();
@@ -2564,6 +2876,7 @@ setInterval(() => {
 
 window.addEventListener('storage', (event) => {
   if (event.key !== 'ks-profile-id' || (event.newValue || '') === workspaceSessionProfileId) return;
+  cancelFaceSelectionRequest();
   // A different tab changed the shared profile session. Preserve this tab's
   // setup under its original profile, then reload before it can write or submit
   // work as the newly active cookie identity.
@@ -3000,12 +3313,64 @@ function renderAppRelease(release = {}) {
     revision: String(release.revision || ''),
     instanceId: String(release.instanceId || ''),
   };
-  const label = formatAppVersion(state.appRelease.version, state.appRelease.revision);
+  const loaded = clientUpdates.observe(state.appRelease).loaded || state.appRelease;
+  const label = formatAppVersion(loaded.version, loaded.revision);
   const drawer = $('#appVersionLabel');
   const settings = $('#settingsAppVersion');
-  if (drawer) drawer.textContent = `${label}${state.appRelease.revision ? ` · ${state.appRelease.revision.slice(0, 7)}` : ''}`;
+  if (drawer) drawer.textContent = `${label}${loaded.revision ? ` · ${loaded.revision.slice(0, 7)}` : ''}`;
   if (settings) settings.textContent = label;
   return label;
+}
+
+function clientReloadSafety() {
+  const profile = state.profile?.id || '';
+  if (!profile || profile !== workspaceSessionProfileId || localStorage.getItem('ks-profile-id') !== profile) {
+    return { profile: '', blocked: 'Wait for the current profile to finish opening.' };
+  }
+  let blocked = '';
+  if (generationPreflightRequests || state.pendingGalleryRequests.size || state.motionPromptRequestsPending || promptAssistantBusy || smartMaskController) {
+    blocked = 'Wait for the current upload, prompt, or submission to finish, then reload.';
+  } else if ($$('.sheet.show').some((sheet) => !['updatesSheet', 'appDialogSheet'].includes(sheet.id))) {
+    blocked = 'Finish or close the open editor before reloading.';
+  }
+  return { profile, blocked, discardMessage: hasEditMask()
+    ? 'Your prompt and generation settings will be saved. The current painted or selected mask cannot be restored after reload. Discard it and reload?' : '' };
+}
+
+function renderClientUpdate() {
+  const update = clientUpdates.state();
+  const chip = $('#topbarUpdateBtn');
+  if (chip) {
+    chip.hidden = !update.pending && !state.officialReleaseUpdateAvailable;
+    chip.classList.toggle('client-reload-ready', !!update.pending);
+    chip.querySelector('span').textContent = update.pending ? 'Reload' : 'Update';
+    chip.setAttribute('aria-label', update.pending ? 'Reload to update Mix Studio' : 'View Mix Studio update');
+  }
+  const panel = $('#clientUpdateReady');
+  if (!panel) return;
+  panel.hidden = !update.pending;
+  if (!update.pending) return;
+  $('#clientUpdateVersion').textContent = `${formatAppVersion(update.pending.version, update.pending.revision)} is ready`;
+  $('#clientUpdateStatus').textContent = update.message || (update.operations
+    ? 'Wait for the current upload or request to finish.'
+    : 'Reload to use the updated interface. Your prompt and generation settings are saved first. Queued jobs keep running.');
+  $('#clientReloadBtn').disabled = update.reloading || update.operations > 0;
+}
+
+let clientReleaseCheckAt = 0;
+let clientReleaseCheckPending = false;
+async function checkClientReleaseAfterResume() {
+  if (document.hidden || !state.profile?.id || !clientUpdates.state().loaded || clientReleaseCheckPending || Date.now() - clientReleaseCheckAt < 5000) return;
+  const profileId = state.profile.id;
+  clientReleaseCheckAt = Date.now();
+  clientReleaseCheckPending = true;
+  try {
+    const response = await fetch('/api/meta', { cache: 'no-store' });
+    if (!response.ok) return;
+    const meta = await response.json();
+    if (state.profile?.id === profileId && meta.app) renderAppRelease(meta.app);
+  } catch { /* Offline resumes keep the current workspace usable. */ }
+  finally { clientReleaseCheckPending = false; }
 }
 
 function renderAppUpdateAccess() {
@@ -3130,6 +3495,10 @@ document.addEventListener('keydown', (event) => {
 
 $('#appUpdateBtn').addEventListener('click', async () => {
   if (appUpdateRunning) return;
+  if (state.desktopUpdater || state.appRelease?.updater === 'desktop') {
+    setAppUpdateStatus('Open Mix Studio → Setup and Updates in the application menu.');
+    return;
+  }
   const button = $('#appUpdateBtn');
   const label = button.querySelector('.app-drawer-label');
   appUpdateRunning = true;
@@ -3296,7 +3665,7 @@ function saveMediaPreferences(next) {
     previewFrameRate: normalizedGalleryPreviewFrameRate(next.previewFrameRate),
     previewCache: next.previewCache === true,
     experimentalFeatures: next.experimentalFeatures === true,
-    smartMode: next.experimentalFeatures === true && next.smartMode === true,
+    smartMode: (next.experimentalFeatures === true || nativeSmartModeAvailable()) && next.smartMode === true,
   };
   const key = mediaPreferencesKey();
   if (key) {
@@ -3351,7 +3720,7 @@ let persistedWorkspaceVideoControls = null;
 
 function saveForm() {
   const key = formKey();
-  if (suppressWorkspaceAutosave || !key) return;
+  if (suppressWorkspaceAutosave || !key) return false;
   try {
     rememberEditLoras();
     if (Object.prototype.hasOwnProperty.call(state.prompts, state.view)) state.prompts[state.view] = promptDraft();
@@ -3419,6 +3788,8 @@ function saveForm() {
       videoQuality: videoQualityActive(),
       videoWanQuality: state.vidWanQuality,
       videoLtx25Quality: state.vidLtx25Quality,
+      videoFinishing: state.videoFinishing,
+      alphaProcessModelMode: state.alphaProcessModelMode,
       directorProject: directorSerializableProject(),
       directorComposerMode: state.directorComposerMode,
       directorOpen: state.directorOpen === true,
@@ -3460,12 +3831,16 @@ function saveForm() {
       editOutpaintFeather: state.editOutpaintFeather,
       editOutpaintMaskOffset: state.editOutpaintMaskOffset,
       editUpscaleEnabled: state.editUpscaleEnabled,
+      editUpscaleMethod: state.editUpscaleMethod,
+      editUpscaleScale: state.editUpscaleScale,
       editUpscaleResolution: state.editUpscaleResolution,
       editUpscaleProfile: state.editUpscaleProfile,
       editUpscaleNoise: state.editUpscaleNoise,
       editUpscaleExpanded: state.editUpscaleExpanded,
       editSequential: state.editSequential,
       createUpscaleEnabled: state.createUpscaleEnabled,
+      createUpscaleMethod: state.createUpscaleMethod,
+      createUpscaleScale: state.createUpscaleScale,
       createUpscaleResolution: state.createUpscaleResolution,
       createUpscaleProfile: state.createUpscaleProfile,
       createUpscaleNoise: state.createUpscaleNoise,
@@ -3477,14 +3852,18 @@ function saveForm() {
       krea2RefBoost: state.krea2RefBoost,
       generationTuning: state.generationTuning,
     }));
-  } catch { /* noop */ }
+    return true;
+  } catch { return false; }
 }
 function loadForm() {
   const key = formKey();
   if (!key) return;
   try {
     const f = JSON.parse(localStorage.getItem(key) || 'null');
-    if (!f) return;
+    if (!f || typeof f !== 'object' || Array.isArray(f)) return;
+    workspaceFormRestored = true;
+    state.videoFinishing = window.MixVideoFinishing?.normalize(f.videoFinishing) || { alphaMatte: false, upscale: 'none' };
+    state.alphaProcessModelMode = f.alphaProcessModelMode === 'int8' ? 'int8' : 'configured';
     state.view = ['create', 'edit', 'video'].includes(f.activeView) ? f.activeView : 'create';
     state.sortMode = ['new', 'active', 'old', 'az'].includes(f.gallerySort) ? f.gallerySort : 'new';
     state.enhance = f.enhance !== false;
@@ -3520,12 +3899,16 @@ function loadForm() {
     state.editOutpaintMaskOffset = Number.isFinite(Number(f.editOutpaintMaskOffset))
       ? Math.max(-15, Math.min(15, Math.round(Number(f.editOutpaintMaskOffset)))) : 0;
     state.editUpscaleEnabled = f.editUpscaleEnabled === true;
+    state.editUpscaleMethod = ['seedvr2', 'neural', 'lanczos'].includes(f.editUpscaleMethod) ? f.editUpscaleMethod : 'seedvr2';
+    state.editUpscaleScale = [1.5, 2, 3, 4].includes(Number(f.editUpscaleScale)) ? Number(f.editUpscaleScale) : 2;
     state.editUpscaleResolution = [1440, 2160, 3840].includes(Number(f.editUpscaleResolution)) ? Number(f.editUpscaleResolution) : 2160;
     state.editUpscaleProfile = f.editUpscaleProfile === 'balanced' ? 'balanced' : 'sharp';
     state.editUpscaleNoise = ['off', 'low', 'medium'].includes(f.editUpscaleNoise) ? f.editUpscaleNoise : 'low';
     state.editUpscaleExpanded = f.editUpscaleExpanded === true;
     state.editSequential = f.editSequential === true;
     state.createUpscaleEnabled = f.createUpscaleEnabled === true;
+    state.createUpscaleMethod = ['seedvr2', 'neural', 'lanczos'].includes(f.createUpscaleMethod) ? f.createUpscaleMethod : 'seedvr2';
+    state.createUpscaleScale = [1.5, 2, 3, 4].includes(Number(f.createUpscaleScale)) ? Number(f.createUpscaleScale) : 2;
     state.createUpscaleResolution = [1440, 2160, 3840].includes(Number(f.createUpscaleResolution)) ? Number(f.createUpscaleResolution) : 2160;
     state.createUpscaleProfile = f.createUpscaleProfile === 'balanced' ? 'balanced' : 'sharp';
     state.createUpscaleNoise = ['off', 'low', 'medium'].includes(f.createUpscaleNoise) ? f.createUpscaleNoise : 'low';
@@ -3643,7 +4026,7 @@ function loadForm() {
       srcItemId: f.createRef.srcItemId || undefined,
     } : null;
     state.refs = Array.isArray(f.refs)
-      ? [0, 1, 2].map((index) => restoreWorkspaceAsset(f.refs[index]))
+      ? Array.from({ length: Math.max(3, Math.min(10, f.refs.length)) }, (_, index) => restoreWorkspaceAsset(f.refs[index]))
       : [null, null, null];
     state.promptSourceImage = restoreWorkspaceAsset(f.promptSourceImage);
     state.promptAssistantUseSource = f.promptAssistantUseSource !== false;
@@ -3695,7 +4078,7 @@ function loadForm() {
     state.directorOpen = f.directorOpen === true && state.view === 'video' && state.vidEngine === 'ltx';
     persistedWorkspaceAudio = f.vidAudio && f.vidAudio.name ? f.vidAudio : null;
     state.vidSigma = f.vidSigma || state.vidSigma;
-    state.vidSmooth = [1, 2, 3].includes(Number(f.vidSmooth)) ? Number(f.vidSmooth) : state.vidSmooth;
+    state.vidSmooth = [1, 2, 3, 4].includes(Number(f.vidSmooth)) ? Number(f.vidSmooth) : state.vidSmooth;
     persistedWorkspaceVideoControls = {
       duration: f.videoDuration,
       motionFreedom: f.videoMotionFreedom,
@@ -5639,14 +6022,18 @@ async function startSmartRecording() {
 }
 
 function renderSmartFeatureAccess() {
-  const experimental = experimentalFeaturesEnabled();
+  const experimental = !nativeBackend() && experimentalFeaturesEnabled();
   const enabled = smartModeEnabled();
   $('#openSplats').hidden = !experimental;
   $('#splatModeTab').hidden = !experimental;
   const row = $('#smartModeExperimentalRow');
-  if (row) row.hidden = !experimental;
+  if (row) row.hidden = !(experimental || nativeSmartModeAvailable());
   const toggle = $('#smartModeToggle');
   if (toggle) toggle.setAttribute('aria-checked', String(enabled));
+  // Reference-led plans need Krea 2 Edit in the built-in engine.
+  const builtIn = nativeBackend();
+  const referenceInputs = document.querySelector('.smart-reference-inputs');
+  if (referenceInputs) referenceInputs.style.display = builtIn && !featureEnabled('edit.krea2ref') ? 'none' : '';
   const tab = $('#createMiddleTab');
   const drawer = $('#drawerMiddleCreate');
   const regionPath = 'M3 3h6v2H5v4H3V3Zm12 0h6v6h-2V5h-4V3ZM3 15h2v4h4v2H3v-6Zm16 0h2v6h-6v-2h4v-4ZM8 8h8v8H8V8Zm2 2v4h4v-4h-4Z';
@@ -5704,6 +6091,7 @@ const GALLERY_ENTRY_REFRESH_DELAY_MS = 1100;
 let galleryDataUpdatedAt = 0;
 let galleryDataRevision = '';
 let galleryRefreshPromise = null;
+let galleryRefreshRevision = 0;
 let galleryEntryRefreshTimer = null;
 let galleryEntryRefreshIdle = null;
 let galleryLastInteractionAt = performance.now();
@@ -5772,6 +6160,7 @@ function resumeGalleryPreviewsAfterPaint() {
 }
 
 function setView(view, opts = {}) {
+  if (nativeBackend() && view === 'create' && opts.createMode && !['image', 'region', ...(smartModeEnabled() ? ['smart'] : [])].includes(opts.createMode)) opts = { ...opts, createMode: 'image' };
   const prev = state.view;
   if (view !== 'video' && state.directorOpen) closeDirectorMode();
   if (prev !== view) captureGenerationTuning(generationTuningMode(prev));
@@ -5966,6 +6355,7 @@ function genLabel() {
     else delete generateButton.dataset.setupAction;
   }
   if (setupAction === 'install') return 'Install workflow';
+  if (setupAction === 'models') return 'Set up models';
   if (setupAction === 'update') return 'Update ComfyUI';
   if (setupAction === 'connect') return 'Set up generation';
   const activeCount = state.activeJobs.size + state.motionPromptRequestsPending;
@@ -6245,6 +6635,7 @@ function renderH3AttentionBackend() {
   const status = $('#vidH3AttentionStatus');
   const buttons = $$('[data-h3-attention]');
   if (!field || !status || !buttons.length) return;
+  if (nativeBackend()) { field.hidden = true; return; }
   const visible = state.view === 'video' && state.vidEngine === 'h3';
   field.hidden = !visible;
   const selected = selectedH3AttentionBackend();
@@ -6282,6 +6673,7 @@ function renderH3AttentionBackend() {
 }
 
 function updateVideoPanels() {
+  if (nativeBackend()) NativeAdapter.normalize(state, lastMeta?.native);
   if (typeof renderSplatWorkspace === 'function') renderSplatWorkspace();
   const isVideo = state.view === 'video';
   const isEdit = state.view === 'edit';
@@ -6391,6 +6783,8 @@ function updateVideoPanels() {
   $('#loraPanel').closest('.panel').hidden = false;
   renderLoras();
   schedulePromptIntentHint();
+  applyNativeControls();
+  renderVideoFinishing();
 }
 
 $$('[data-h3-attention]').forEach((button) => button.addEventListener('click', () => {
@@ -6932,6 +7326,7 @@ function openAssetPicker(accept, callback, title, options = {}) {
   assetPickerState = {
     accept, callback, query: '', preview: null, assets: [], folder, mediaKind: 'all',
     galleryReference: options.galleryReference === true,
+    requestContext: options.requestContext,
     multiple: options.multiple === true && assetPickerKind(accept) === 'image',
     multipleLabel: String(options.multipleLabel || 'keyframe').replace(/[^a-z\s-]/gi, '').trim() || 'keyframe',
     maxSelections: Math.max(0, Math.round(Number(options.maxSelections) || 0)),
@@ -6987,6 +7382,12 @@ function closeAssetPicker() {
 
 const MAX_INPUT_UPLOAD_BYTES = 2 * 1024 * 1024 * 1024;
 
+function assertAssetRequestCurrent(context) {
+  if (context && (context.signal.aborted || state.profile?.id !== context.profileId || !context.current())) {
+    throw Object.assign(new Error('Your profile or selection changed. Choose the file again.'), { code: 'profile_changed' });
+  }
+}
+
 function formatUploadBytes(bytes) {
   const value = Math.max(0, Number(bytes) || 0);
   if (value >= 1024 ** 3) return `${(value / 1024 ** 3).toFixed(1)} GB`;
@@ -6996,6 +7397,7 @@ function formatUploadBytes(bytes) {
 
 function uploadInputAsset(blob, filename) {
   const options = arguments[2] || {};
+  try { assertAssetRequestCurrent(options.requestContext); } catch (error) { return Promise.reject(error); }
   if (blob.size > MAX_INPUT_UPLOAD_BYTES) {
     return Promise.reject(new Error('This file is larger than the 2 GB input limit. Trim or compress it before uploading.'));
   }
@@ -7013,10 +7415,12 @@ function uploadInputAsset(blob, filename) {
   status.append(copy, track);
   $('#toastZone').appendChild(status);
 
+  const finish = clientUpdates.beginOperation();
   return new Promise((resolve, reject) => {
     const request = new XMLHttpRequest();
     request.open('POST', '/api/upload');
     request.setRequestHeader('x-filename', encodeURIComponent(filename || 'input.bin'));
+    if (options.requestContext) request.setRequestHeader('x-mix-profile-id', options.requestContext.profileId);
     if (options.catalog === true) request.setRequestHeader('x-asset-catalog', '1');
     request.upload.addEventListener('progress', (event) => {
       if (!event.lengthComputable) return;
@@ -7025,6 +7429,7 @@ function uploadInputAsset(blob, filename) {
       fill.style.width = `${percent}%`;
     });
     request.addEventListener('load', () => {
+      try { assertAssetRequestCurrent(options.requestContext); } catch (error) { status.remove(); reject(error); return; }
       const data = (() => { try { return JSON.parse(request.responseText || '{}'); } catch { return {}; } })();
       if (request.status < 200 || request.status >= 300) {
         if (request.status === 401 && data.code === 'auth') showProfileGate();
@@ -7049,8 +7454,14 @@ function uploadInputAsset(blob, filename) {
       status.remove();
       reject(new Error('Upload was interrupted. Check the connection and try again.'));
     });
-    request.send(blob);
-  });
+    request.addEventListener('abort', () => { status.remove(); reject(new Error('Upload was cancelled.')); });
+    request.addEventListener('timeout', () => { status.remove(); reject(new Error('Upload timed out. Try again.')); });
+    const abort = () => request.abort();
+    options.requestContext?.signal.addEventListener('abort', abort, { once: true });
+    request.addEventListener('loadend', () => options.requestContext?.signal.removeEventListener('abort', abort));
+    try { assertAssetRequestCurrent(options.requestContext); request.send(blob); }
+    catch (error) { options.requestContext?.signal.removeEventListener('abort', abort); status.remove(); reject(error); }
+  }).finally(finish);
 }
 
 function pickDeviceUpload(accept, cb, options = {}) {
@@ -7065,12 +7476,14 @@ function pickDeviceUpload(accept, cb, options = {}) {
     const allowedKinds = new Set(assetPickerKinds(accept));
     for (const file of files) {
       try {
+        assertAssetRequestCurrent(options.requestContext);
         const mimeKind = String(file.type || '').split('/')[0].toLowerCase();
         const extensionKind = /\.(?:mp4|mov|mkv|webm|avi|m4v)$/i.test(file.name) ? 'video'
           : (/\.(?:mp3|wav|flac|m4a|aac|ogg|opus)$/i.test(file.name) ? 'audio' : 'image');
         const kind = ['image', 'video', 'audio'].includes(mimeKind) ? mimeKind : extensionKind;
         if (!allowedKinds.has(kind)) throw new Error(`Choose ${[...allowedKinds].join(', ')} media`);
-        const res = await uploadInputAsset(file, file.name || 'file.bin', { catalog: true });
+        const res = await uploadInputAsset(file, file.name || 'file.bin', { catalog: true, requestContext: options.requestContext });
+        assertAssetRequestCurrent(options.requestContext);
         const url = URL.createObjectURL(file);
         let dims = { w: 0, h: 0, dur: 0 };
         if (kind === 'image') {
@@ -7090,10 +7503,12 @@ function pickDeviceUpload(accept, cb, options = {}) {
           uploadedAssetId: res.asset?.id,
           recentKey: res.asset?.id ? `upload:${res.asset.id}` : '',
         });
-      } catch (e) { toast(`${file.name}: ${e.message}`, true); }
+      } catch (e) { if (e.code === 'profile_changed' || options.requestContext?.signal.aborted) break; toast(`${file.name}: ${e.message}`, true); }
     }
     if (assets.length) {
+      try { assertAssetRequestCurrent(options.requestContext); } catch { assets.forEach(asset => releaseAssetObjectUrl(asset)); return; }
       await cb(input.multiple ? assets : assets[0]);
+      try { assertAssetRequestCurrent(options.requestContext); } catch { return; }
       rememberRecentlyUsedAssets(assets);
     }
   });
@@ -7220,7 +7635,7 @@ function clipboardPasteContext() {
     };
   }
   if (state.view === 'video') {
-    const activeFace = state.vidEngine === 'ltx' && !!state.vidFace;
+    const activeFace = state.vidEngine === 'ltx_faceid' || state.vidEngine === 'ltx' && !!state.vidFace;
     const kind = state.vidEngine === 'ltx-edit' ? 'unsupported' : (activeFace ? 'video-face' : 'video');
     return {
       kind,
@@ -7611,6 +8026,7 @@ async function usePreviousGenerations(assets) {
   const chosen = (Array.isArray(assets) ? assets : [assets]).filter(Boolean);
   if (!picker || !chosen.length) return;
   try {
+    assertAssetRequestCurrent(picker.requestContext);
     if (chosen.every((asset) => asset.uploaded)) {
       const prepared = [];
       for (const asset of chosen) {
@@ -7632,8 +8048,10 @@ async function usePreviousGenerations(assets) {
           uploadedAssetId: asset.id,
         });
       }
+      assertAssetRequestCurrent(picker.requestContext);
       closeAssetPicker();
       await picker.callback(picker.multiple ? prepared : prepared[0]);
+      assertAssetRequestCurrent(picker.requestContext);
       rememberRecentlyUsedAssets(chosen);
       return;
     }
@@ -7657,7 +8075,9 @@ async function usePreviousGenerations(assets) {
         result.dur = metadata?.seconds || Number(asset.dur) || 0;
         return result;
       }));
+      assertAssetRequestCurrent(picker.requestContext);
       await picker.callback(picker.multiple ? prepared : prepared[0]);
+      assertAssetRequestCurrent(picker.requestContext);
       rememberRecentlyUsedAssets(chosen);
       return;
     }
@@ -7685,10 +8105,14 @@ async function usePreviousGenerations(assets) {
         continue;
       }
       const path = asset.kind === 'video' ? '/videos/' : '/images/';
-      const response = await fetch(path + encodeURIComponent(asset.file));
+      assertAssetRequestCurrent(picker.requestContext);
+      const response = await fetch(path + encodeURIComponent(asset.file), { signal: picker.requestContext?.signal });
+      assertAssetRequestCurrent(picker.requestContext);
       if (!response.ok) throw new Error(`${asset.label || asset.file} is no longer available`);
       const blob = await response.blob();
-      const res = await uploadInputAsset(blob, asset.file);
+      assertAssetRequestCurrent(picker.requestContext);
+      const res = await uploadInputAsset(blob, asset.file, { requestContext: picker.requestContext });
+      assertAssetRequestCurrent(picker.requestContext);
       const url = URL.createObjectURL(blob);
       const metadata = asset.kind === 'video' ? await directorProbeVideo(url) : null;
       const dims = asset.kind === 'image' ? await imageDimensions(url) : {
@@ -7703,11 +8127,13 @@ async function usePreviousGenerations(assets) {
         srcVideoId: asset.videoId,
       });
     }
+    assertAssetRequestCurrent(picker.requestContext);
     closeAssetPicker();
     await picker.callback(picker.multiple ? prepared : prepared[0]);
+    assertAssetRequestCurrent(picker.requestContext);
     rememberRecentlyUsedAssets(chosen);
   } catch (e) {
-    toast(e.message, true);
+    if (e.code !== 'profile_changed' && !picker.requestContext?.signal.aborted) toast(e.message, true);
   }
 }
 
@@ -7953,7 +8379,7 @@ $('#assetPickerUpload').addEventListener('click', () => {
   const picker = assetPickerState;
   if (!picker) return;
   closeAssetPicker();
-  pickDeviceUpload(picker.accept, picker.callback, { multiple: picker.multiple });
+  pickDeviceUpload(picker.accept, picker.callback, { multiple: picker.multiple, requestContext: picker.requestContext });
 });
 $('#assetPickerPrevious').addEventListener('click', () => {
   const panel = $('#assetPickerSheet .asset-picker-panel');
@@ -8270,9 +8696,17 @@ function detachKrea2RawTurboLora() {
 function renderKrea2Mode() {
   const button = $('#kreaTurboToggle');
   if (!button) return;
-  const visible = state.view === 'create' && state.createMode === 'image' && state.imageEngine !== 'qwen21';
+  const visible = (state.view === 'create' && state.createMode === 'image' && state.imageEngine !== 'qwen21')
+    || (nativeBackend() && state.view === 'edit' && state.editEngine === 'krea2');
   $('#kreaModelPanel').hidden = !visible;
   button.hidden = !visible;
+  if (nativeBackend()) {
+    state.loras = state.loras.filter((lora) => lora.managed !== 'krea2-raw-turbo');
+    state.krea2RawTurboLora = null;
+    button.setAttribute('aria-checked', String(state.krea2Turbo));
+    $('#kreaModelSummary').textContent = state.krea2Turbo ? 'Krea 2 · fast' : 'Raw · full sampling';
+    return;
+  }
   if (!visible) {
     detachKrea2RawTurboLora();
     return;
@@ -8325,7 +8759,8 @@ function detachKleinOutpaintConsistencyLora(engine, stack) {
 
 function syncKleinOutpaintConsistencyLora() {
   state.kleinOutpaintConsistencyLoras ||= {};
-  const activeEngine = state.view === 'edit' && state.editOutpaint
+  // The built-in engine expands with Klein alone, so the managed consistency LoRA stays out of its stack.
+  const activeEngine = !nativeBackend() && state.view === 'edit' && state.editOutpaint
     && (state.editEngine === 'klein4' || state.editEngine === 'klein9') ? state.editEngine : '';
   ['klein4', 'klein9'].forEach((engine) => {
     const stack = engine === state.editEngine ? state.editLoras : state.editLorasByEngine[engine];
@@ -8354,6 +8789,7 @@ function syncKleinOutpaintConsistencyLora() {
 }
 
 function activeEditAutomaticLoraSpec() {
+  if (nativeBackend()) return null; // The native preset resolves its own Lightning adapter.
   if (state.view !== 'edit') return null;
   if (state.editEngine === 'krea2ref' || (state.editEngine === 'krea2' && state.editOutpaint)) {
     const status = lastMeta?.models?.krea2IdentityEdit?.lora;
@@ -8661,6 +9097,7 @@ let teachCreateGuideAfterUpload = false;
 let createGuideTeachingIntentKey = '';
 
 async function setCreateImageGuideAsset(asset, mode = 'image') {
+  cancelCreateDepthPreviewRequest();
   const prepared = await prepareCreateImageGuideAsset(asset);
   arguments[2]?.();
   releaseAssetObjectUrls([state.createRef], [prepared, state.promptSourceImage]);
@@ -8689,6 +9126,7 @@ async function setCreateImageGuideAsset(asset, mode = 'image') {
   }
 }
 
+let createDepthPreviewRequest = null;
 function renderCreateImageGuide() {
   const section = $('#createImageGuide');
   if (!section) return;
@@ -8707,6 +9145,8 @@ function renderCreateImageGuide() {
   const hasStoredImage = !!state.createRef;
   const hasActiveImage = hasStoredImage && state.createGuideActive;
   const open = visible && state.createImageGuideOpen;
+  if (createDepthPreviewRequest && (!open || !depthMode || (nativeBackend() && !NativeAdapter.depthAvailable(lastMeta?.native, true)) || createDepthPreviewRequest.profileId !== state.profile?.id
+    || createDepthPreviewRequest.name !== createGuideInput()?.name)) cancelCreateDepthPreviewRequest();
   chip.classList.toggle('has-image', hasActiveImage);
   toggle.classList.toggle('icon-chip', !hasActiveImage);
   toggle.classList.toggle('has-source', hasStoredImage);
@@ -8772,28 +9212,42 @@ function renderCreateImageGuide() {
         : (cachedDepth ? 'Show depth map' : 'Preview depth map');
     }
   }
+  applyNativeControls();
   if (!hasStoredImage) return;
   $('#createImageGuideImg').src = showingDepth ? cachedDepth.url : state.createRef.url;
   $('#createImageGuideImg').alt = showingDepth ? 'Depth map preview' : 'Selected source image';
 }
 
+function cancelCreateDepthPreviewRequest() {
+  const request = createDepthPreviewRequest;
+  createDepthPreviewRequest = null;
+  request?.controller.abort();
+  const button = $('#createDepthPreviewBtn');
+  if (button) { button.disabled = false; button.setAttribute('aria-busy', 'false'); }
+}
 function clearCreateDepthPreview() {
+  cancelCreateDepthPreviewRequest();
   if (state.createDepthPreview && state.createDepthPreview.url) {
     try { URL.revokeObjectURL(state.createDepthPreview.url); } catch { /* noop */ }
   }
   state.createDepthPreview = null;
   state.createDepthPreviewShown = false;
 }
+window.addEventListener('pagehide', clearCreateDepthPreview);
+window.addEventListener('storage', (event) => { if (event.key === 'ks-profile-id') clearCreateDepthPreview(); });
 
 async function createPromptFromImageName(image) {
+  if (nativeBackend() && !NativeAdapter.promptAvailable(lastMeta?.native, 'autoMotion')) return toast('Configure Prompt AI in Preferences to describe an image.', true);
   const asset = image && typeof image === 'object' ? image : null;
   const imageName = asset ? asset.name : String(image || '');
+  const profileId = state.profile?.id, providerKey = JSON.stringify(lastMeta?.native?.promptAi || {});
   checkpointDesktopInputSetup();
   const res = await api('/api/imageprompt', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ imageName }),
   });
+  if (profileId !== state.profile?.id || providerKey !== JSON.stringify(lastMeta?.native?.promptAi || {})) return;
   state.prompts.create = res.prompt || '';
   const nextPromptSource = asset ? imageAssetSnapshot(asset) : null;
   releaseAssetObjectUrls([state.promptSourceImage], [nextPromptSource, state.createRef]);
@@ -9284,6 +9738,7 @@ function setPromptAssistantBusy(busy, message = '', progress = {}) {
 }
 
 function openPromptAssistant() {
+  if (nativeBackend() && !NativeAdapter.promptAvailable(lastMeta?.native, 'revise')) return toast('Configure Prompt AI in Preferences to revise prompts.', true);
   const currentPrompt = promptDraft().trim();
   const video = state.view === 'video';
   const h3Video = video && state.vidEngine === 'h3';
@@ -9412,6 +9867,7 @@ $('#promptAssistantForm').addEventListener('submit', async (event) => {
   }
   const before = promptDraft().trim();
   const revisionView = state.view;
+  const revisionProfile = state.profile?.id, revisionProvider = JSON.stringify(lastMeta?.native?.promptAi || {});
   const source = state.promptAssistantUseSource ? promptAssistantSourceImage() : null;
   const revisionEngine = revisionView === 'video' ? state.vidEngine : '';
   const revisionH3Mode = revisionEngine === 'h3' ? state.vidH3Mode : '';
@@ -9466,7 +9922,8 @@ $('#promptAssistantForm').addEventListener('submit', async (event) => {
     });
     const revised = String(result.prompt || '').trim();
     if (!revised) throw new Error('Prompt assistant returned no usable text');
-    if (state.view !== revisionView
+    if (state.profile?.id !== revisionProfile || revisionProvider !== JSON.stringify(lastMeta?.native?.promptAi || {})
+      || state.view !== revisionView
       || (revisionEngine === 'h3' && (state.vidEngine !== revisionEngine || state.vidH3Mode !== revisionH3Mode))
       || promptDraft().trim() !== before) {
       throw new Error('The prompt changed while the revision was running. Review it and try again.');
@@ -9579,6 +10036,7 @@ $('#createImageGuideCrop').addEventListener('click', () => {
 $('#createImageGuideModes').addEventListener('click', (event) => {
   const button = event.target.closest('[data-guide-mode]');
   if (!button) return;
+  if (nativeBackend() && button.dataset.guideMode === 'depth' && !NativeAdapter.depthAvailable(lastMeta?.native)) return;
   const wasActive = state.createGuideActive;
   const previous = state.createGuideMode;
   state.createGuideMode = ['image', 'depth', 'style'].includes(button.dataset.guideMode)
@@ -9596,8 +10054,9 @@ $('#createImageGuideModes').addEventListener('click', (event) => {
   renderDims();
   saveForm();
 });
-$('#createDepthPreviewBtn').addEventListener('click', async () => {
+async function previewCreateDepth() {
   if (!state.createRef) return;
+  if (nativeBackend() && !NativeAdapter.depthAvailable(lastMeta?.native, true)) return toast('Depth preview is unavailable. Check setup and the depth model.', true);
   const cached = state.createDepthPreview && state.createDepthPreview.name === createGuideInput().name;
   if (cached) {
     state.createDepthPreviewShown = !state.createDepthPreviewShown;
@@ -9605,32 +10064,45 @@ $('#createDepthPreviewBtn').addEventListener('click', async () => {
     return;
   }
   const btn = $('#createDepthPreviewBtn');
+  cancelCreateDepthPreviewRequest();
+  const input = createGuideInput(), profileId = state.profile?.id, controller = new AbortController();
+  const request = { name: input.name, profileId, controller };
+  createDepthPreviewRequest = request;
+  const current = () => createDepthPreviewRequest === request && !controller.signal.aborted
+    && profileId === state.profile?.id && input.name === createGuideInput()?.name
+    && state.view === 'create' && state.createGuideMode === 'depth' && state.createImageGuideOpen;
   btn.disabled = true;
+  btn.setAttribute('aria-busy', 'true');
   $('#createDepthPreviewLbl').textContent = 'Rendering depth map…';
   try {
     const response = await fetch('/api/depth-preview', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        imageName: createGuideInput().name,
-        width: createGuideInput().w || 0,
-        height: createGuideInput().h || 0,
+        imageName: input.name,
+        width: input.w || 0,
+        height: input.h || 0,
       }),
+      signal: controller.signal,
     });
     if (!response.ok) {
       const data = await response.json().catch(() => ({}));
       throw new Error(data.error || 'Depth preview failed');
     }
     const blob = await response.blob();
+    if (!current()) return;
+    createDepthPreviewRequest = null;
     clearCreateDepthPreview();
-    state.createDepthPreview = { name: createGuideInput().name, url: URL.createObjectURL(blob) };
+    state.createDepthPreview = { name: input.name, url: URL.createObjectURL(blob) };
     state.createDepthPreviewShown = true;
   } catch (error) {
-    toast(error.message, true);
+    if (current() && error.name !== 'AbortError') toast(error.message, true);
+  } finally {
+    if (createDepthPreviewRequest === request) { createDepthPreviewRequest = null; btn.disabled = false; btn.setAttribute('aria-busy', 'false'); }
+    if (profileId === state.profile?.id && !createDepthPreviewRequest) renderCreateImageGuide();
   }
-  btn.disabled = false;
-  renderCreateImageGuide();
-});
+}
+$('#createDepthPreviewBtn').addEventListener('click', previewCreateDepth);
 function clearCreateImageGuide() {
   releaseAssetObjectUrls([state.createRef], [state.promptSourceImage]);
   state.createRef = null;
@@ -9677,6 +10149,7 @@ let kreaMaskBoxInteraction = null;
 let kreaMaskGesture = null;
 let smartMaskPointDrag = null;
 let smartMaskRequestRevision = 0;
+let smartMaskController = null;
 let smartMaskSlowTimer = null;
 let kreaMaskPixelRevision = 0;
 let processedMaskCache = { key: '', canvas: null };
@@ -9705,7 +10178,8 @@ function selectedRegion() {
 }
 
 function normalizeRegionStrength(value) {
-  return normalizeLoraStrength(value);
+  const strength = normalizeLoraStrength(value);
+  return nativeBackend() ? Math.max(-2, Math.min(2, strength)) : strength;
 }
 
 const LORA_SLIDER_MIN = 0;
@@ -9729,10 +10203,11 @@ function loraStrengthHoldDelay(pointerType) {
 
 function createRegion() {
   const n = state.regions.length;
+  if (nativeBackend() && n >= 8) { toast('You can add up to eight regions.'); return state.regions[n - 1]; }
   const region = {
     id: `r${Date.now()}${Math.floor(Math.random() * 1000)}`,
     description: '',
-    enhance: state.enhance !== false,
+    enhance: nativeBackend() ? false : state.enhance !== false,
     x: Math.min(0.62, 0.08 + n * 0.06),
     y: Math.min(0.56, 0.12 + n * 0.05),
     w: 0.34,
@@ -9758,7 +10233,7 @@ function activeRegionsForRequest() {
       return {
         id: region.id,
         description: (region.description || '').trim(),
-        enhance: region.enhance !== false,
+        enhance: nativeBackend() ? false : region.enhance !== false,
         x: region.x,
         y: region.y,
         w: region.w,
@@ -9911,8 +10386,8 @@ function renderRegionLoraCard(region) {
           title: 'Region LoRA strength',
           confirmLabel: 'Set strength',
           input: {
-            label: 'Strength · -100 to 100', value: region.strength, type: 'number',
-            min: -100, max: 100, step: 0.05, inputMode: 'decimal',
+            label: nativeBackend() ? 'Strength · -2 to 2' : 'Strength · -100 to 100', value: region.strength, type: 'number',
+            min: nativeBackend() ? -2 : -100, max: nativeBackend() ? 2 : 100, step: 0.05, inputMode: 'decimal',
           },
         });
         if (value == null) return;
@@ -10313,6 +10788,7 @@ function clearKreaMask(silent) {
 }
 
 function supportsCurrentEditMask() {
+  if (nativeBackend()) return state.view === 'edit' && ['krea2', 'qwen', 'klein9', 'klein4'].includes(state.editEngine);
   if (state.view !== 'edit') return false;
   return editOutpaintActive()
     ? OUTPAINT_EDIT_ENGINES.has(state.editEngine)
@@ -10334,11 +10810,12 @@ function syncEditAreaChrome() {
   const localizedActive = active && !outpaint;
   const preserve = $('#editComposite');
   preserve.hidden = usingQwen21() || localizedActive || (!outpaint && (kreaEdit || kreaRef || kreaRemix));
+  if (nativeBackend()) preserve.hidden = !outpaint;
   const preserveLabel = outpaint ? 'Keep the source at native resolution and blend the generated border' : 'Preserve unchanged areas';
   preserve.setAttribute('aria-label', preserveLabel);
   preserve.title = preserveLabel;
   const preserveText = preserve.querySelector('.preserve-text');
-  if (preserveText) preserveText.textContent = outpaint ? 'Native preserve' : 'Preserve';
+  if (preserveText) preserveText.textContent = outpaint ? 'Preserve source' : 'Preserve';
   $('#editAspectControl').hidden = state.view !== 'edit' || (kreaEdit && !editOutpaintActive()) || localizedActive;
   $('#qwenAngleTool').hidden = !supportsCurrentEditAngles() || state.qwenAnglesMode || active;
   syncEditSamplingRow();
@@ -10374,14 +10851,19 @@ function renderEditMaskAdvanced() {
   const visible = supportsCurrentEditMask() && !editOutpaintActive() && hasEditMask();
   panel.hidden = !visible;
   if (!visible) return;
-  const influence = Math.max(25, Math.min(100, Math.round(Number(state.editMaskInfluence) || 78)));
+  const minimum = nativeBackend() && state.editEngine === 'krea2' ? 75 : 25;
+  $('#editMaskInfluence').min = String(minimum);
+  const influence = Math.max(minimum, Math.min(100, Math.round(Number(state.editMaskInfluence) || 78)));
   state.editMaskInfluence = influence;
   $('#editMaskInfluence').value = String(influence);
   $('#editMaskInfluenceVal').textContent = `${influence}%`;
 }
 
 function renderKreaMaskMode() {
+  const smartAvailable = !nativeBackend() || NativeAdapter.smartSelectAvailable(lastMeta?.native);
+  if (!smartAvailable && state.kreaMaskTool === 'smart') { cancelSmartMaskRequest(); state.kreaMaskTool = 'brush'; }
   const tool = state.kreaMaskTool;
+  $('#kreaMaskSmartMode').hidden = !smartAvailable;
   [['smart', '#kreaMaskSmartMode'], ['brush', '#kreaMaskBrushMode'], ['box', '#kreaMaskBoxMode']].forEach(([name, selector]) => {
     const active = tool === name;
     $(selector).classList.toggle('active', active);
@@ -10459,6 +10941,7 @@ function syncKreaMaskCanvasFromState() {
 }
 
 function openKreaMaskPainter() {
+  if (!supportsCurrentEditMask()) return;
   const ref = state.refs[0];
   if (!ref) return toast('Add a source image in reference slot 1 before selecting an edit area', true);
   const outpaint = editOutpaintActive();
@@ -11281,6 +11764,12 @@ function cancelSmartMaskPointDrag() {
 }
 
 let smartMaskRunning = false;
+const smartMaskSheetObserver = new MutationObserver(() => {
+  if (!$('#kreaMaskSheet').classList.contains('show')) cancelSmartMaskRequest();
+});
+smartMaskSheetObserver.observe($('#kreaMaskSheet'), { attributes: true, attributeFilter: ['class'] });
+window.addEventListener('storage', (event) => { if (event.key === 'ks-profile-id') cancelSmartMaskRequest(); });
+window.addEventListener('pagehide', () => { cancelSmartMaskRequest(); smartMaskSheetObserver.disconnect(); });
 function setSmartMaskLoading(message) {
   const label = $('#kreaMaskLoadingText');
   if (label) label.textContent = message;
@@ -11288,6 +11777,8 @@ function setSmartMaskLoading(message) {
 
 function cancelSmartMaskRequest() {
   smartMaskRequestRevision += 1;
+  smartMaskController?.abort();
+  smartMaskController = null;
   smartMaskRunning = false;
   clearTimeout(smartMaskSlowTimer);
   smartMaskSlowTimer = null;
@@ -11296,10 +11787,12 @@ function cancelSmartMaskRequest() {
 }
 
 async function runSmartMask({ prompt = '', point = null } = {}) {
+  if (nativeBackend() && !NativeAdapter.smartSelectAvailable(lastMeta?.native)) return;
   if (smartMaskRunning || state.kreaMaskTool !== 'smart') return;
   const ref = state.refs[0];
   if (!ref || !ref.name) return toast('Add a source image before using Smart Select', true);
   if (point) {
+    if (state.kreaMaskPoints.length >= 10) return toast('Smart Select supports up to 10 points', true);
     state.kreaMaskPoints.push({ x: point.nx, y: point.ny, foreground: state.kreaMaskPointForeground });
     renderSmartMaskPoints();
   }
@@ -11307,7 +11800,12 @@ async function runSmartMask({ prompt = '', point = null } = {}) {
   if (!textPrompt && !state.kreaMaskPoints.length) return toast('Describe an object or tap the image', true);
   const requestRevision = ++smartMaskRequestRevision;
   const sourceName = ref.name;
+  const profileId = state.profile?.id;
+  const controller = new AbortController();
+  smartMaskController = controller;
+  controller.sourceName = sourceName;
   const requestIsCurrent = () => requestRevision === smartMaskRequestRevision
+    && !controller.signal.aborted && profileId === state.profile?.id
     && state.kreaMaskTool === 'smart'
     && state.refs[0]?.name === sourceName;
   smartMaskRunning = true;
@@ -11320,6 +11818,7 @@ async function runSmartMask({ prompt = '', point = null } = {}) {
   try {
     const result = await api('/api/edit-mask/sam3', {
       method: 'POST',
+      signal: controller.signal,
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         imageName: ref.name,
@@ -11328,6 +11827,11 @@ async function runSmartMask({ prompt = '', point = null } = {}) {
       }),
     });
     if (!requestIsCurrent()) return;
+    if (result.empty === true) {
+      if (point) { state.kreaMaskPoints.pop(); renderSmartMaskPoints(); }
+      toast('No matching object found. Try another point or description.');
+      return;
+    }
     const maskImages = await Promise.all((Array.isArray(result.dataUrls) && result.dataUrls.length
       ? result.dataUrls : [result.dataUrl]).map((src) => new Promise((resolve, reject) => {
       const image = new Image();
@@ -11358,10 +11862,11 @@ async function runSmartMask({ prompt = '', point = null } = {}) {
     if (requestIsCurrent()) {
       if (point) state.kreaMaskPoints.pop();
       renderSmartMaskPoints();
-      if (!isJobCancellation(error)) toast(error.message, true);
+      if (error.name !== 'AbortError' && !isJobCancellation(error)) toast(error.message, true);
     }
   } finally {
     if (requestRevision === smartMaskRequestRevision) {
+      if (smartMaskController === controller) smartMaskController = null;
       smartMaskRunning = false;
       clearTimeout(smartMaskSlowTimer);
       smartMaskSlowTimer = null;
@@ -11591,6 +12096,7 @@ $('#kreaMaskBoxDelete').addEventListener('click', deleteActiveKreaMaskBox);
 $('#kreaMaskBoxPrev').addEventListener('click', () => cycleKreaMaskBox(-1));
 $('#kreaMaskBoxNext').addEventListener('click', () => cycleKreaMaskBox(1));
 $('#kreaMaskSmartMode').addEventListener('click', () => {
+  if (nativeBackend() && !NativeAdapter.smartSelectAvailable(lastMeta?.native)) return;
   cancelKreaMaskBoxInteraction();
   cancelKreaMaskBrushDrawing();
   cancelSmartMaskPointDrag();
@@ -11668,7 +12174,7 @@ $('#kreaMaskOffset').addEventListener('input', () => {
   saveForm();
 });
 $('#editMaskInfluence').addEventListener('input', () => {
-  state.editMaskInfluence = Math.max(25, Math.min(100, Math.round(Number($('#editMaskInfluence').value) || 78)));
+  state.editMaskInfluence = Math.max(nativeBackend() && state.editEngine === 'krea2' ? 75 : 25, Math.min(100, Math.round(Number($('#editMaskInfluence').value) || 78)));
   renderEditMaskAdvanced();
   saveForm();
 });
@@ -12175,7 +12681,10 @@ function renderScailFpsControls() {
 function renderScailChunkControls() {
   const row = $('#vidScailAdvancedRow');
   if (!row) return;
+  if (nativeBackend()) state.vidScailMode = 'direct';
   $$('#vidScailModeRow .chip').forEach((x) => {
+    x.hidden = nativeBackend() && x.dataset.scailMode !== 'direct';
+    x.disabled = x.hidden;
     x.classList.toggle('active', x.dataset.scailMode === state.vidScailMode);
   });
   const chunked = state.view === 'video' && state.vidEngine === 'scail' && state.vidScailMode === 'chunked';
@@ -12198,8 +12707,12 @@ $$('#vidScailFpsRow .chip').forEach((chip) => chip.addEventListener('click', () 
 $$('#vidFpsRow .chip').forEach((c) => c.addEventListener('click', () => {
   $$('#vidFpsRow .chip').forEach((x) => x.classList.toggle('active', x === c));
   state.vidSmooth = Number(c.dataset.smooth) || 1;
+  renderVideoFpsChoices();
+  renderVideoFinishing();
+  saveForm();
 }));
 $$('#vidScailModeRow .chip').forEach((c) => c.addEventListener('click', () => {
+  if (nativeBackend() && c.dataset.scailMode !== 'direct') return;
   $$('#vidScailModeRow .chip').forEach((x) => x.classList.toggle('active', x === c));
   state.vidScailMode = ['infinity', 'chunked', 'direct'].includes(c.dataset.scailMode) ? c.dataset.scailMode : 'infinity';
   renderScailChunkControls();
@@ -12344,7 +12857,7 @@ function syncKrea2RefBoostUi(value) {
 }
 
 function renderKrea2RefBoost() {
-  const active = state.view === 'edit'
+  const active = !nativeBackend() && state.view === 'edit'
     && (state.editEngine === 'krea2ref' || (state.editEngine === 'krea2' && state.editOutpaint));
   const field = $('#krea2RefBoostField');
   if (!field) return;
@@ -12532,6 +13045,15 @@ $('#qwenAnglesToggleAll').addEventListener('click', () => {
 
 function renderEnhance() {
   const btn = $('#enhanceBtn');
+  if (nativeBackend()) {
+    btn.hidden = !NativeAdapter.enhanceAvailable(state, lastMeta?.native);
+    btn.classList.toggle('on', state.enhance);
+    btn.setAttribute('aria-pressed', String(state.enhance));
+    const label = NativeAdapter.promptAvailable(lastMeta?.native, 'enhance') ? (lastMeta.native.promptAi.label || 'Configured AI') : 'Local';
+    btn.title = `${label} prompt enhance: ${state.enhance ? 'on' : 'off'}`;
+    btn.setAttribute('aria-label', btn.title);
+    return;
+  }
   const h3Video = state.view === 'video' && state.vidEngine === 'h3';
   if (state.view === 'video' && ['ltx-edit', 'wan-animate2'].includes(state.vidEngine)) btn.hidden = true;
   const frameAwareVideo = state.view === 'video' && !!state.vidRef
@@ -12546,6 +13068,7 @@ function renderEnhance() {
   btn.setAttribute('aria-label', btn.title);
 }
 $('#enhanceBtn').addEventListener('click', () => {
+  if (nativeBackend() && !NativeAdapter.enhanceAvailable(state, lastMeta?.native)) return;
   state.enhance = !state.enhance;
   renderEnhance();
   saveForm();
@@ -13407,7 +13930,7 @@ function cameraMotionReferenceSelected() {
 }
 
 function cameraMotionAvailableForEngine(engine = state.vidEngine) {
-  return !['h3', 'scail'].includes(engine);
+  return !['h3', 'scail', 'ltx_faceid'].includes(engine);
 }
 
 function cameraMotionsForEngine(engine = state.vidEngine) {
@@ -13538,6 +14061,9 @@ function renderCameraMotionCustom() {
   const empty = $('#cameraMotionCustomEmpty');
   const filled = $('#cameraMotionCustomFilled');
   if (!empty || !filled) return;
+  // A custom motion clip needs ComfyUI. The built-in engine uses the move chips.
+  const customSection = empty.closest('.camera-motion-custom');
+  if (customSection) customSection.hidden = nativeBackend();
   empty.hidden = !!guide;
   filled.hidden = !guide;
   if (!guide) {
@@ -13883,6 +14409,9 @@ function renderAspects() {
   }
 }
 function renderDims() {
+  if (state.backend === 'native' && state.view === 'video' && ['ltx25', 'eros', 'ltx_faceid'].includes(state.vidEngine)) {
+    Object.assign(state, state.vidEngine === 'ltx_faceid' ? NativeAdapter.faceIdDimensions(state.width, state.height) : NativeAdapter.videoDimensions(state.width, state.height));
+  }
   const h3Resolution = h3ResolutionActive();
   const h3FixedTurboCanvas = h3TurboFixed768pActive();
   const h3FrameMatch = h3MatchSourceActive();
@@ -13940,6 +14469,7 @@ function renderDims() {
   });
   syncRegionStageAspect();
   renderRegionResolutionPicker();
+  renderVideoFinishing();
 }
 
 function renderEditAspects() {
@@ -14073,7 +14603,14 @@ function editOutpaintGeometry() {
 }
 
 function editOutpaintActive() {
+  if (nativeBackend() && !['krea2', 'qwen', 'klein9', 'klein4'].includes(state.editEngine)) return false;
   return state.view === 'edit' && OUTPAINT_EDIT_ENGINES.has(state.editEngine) && state.editOutpaint;
+}
+
+function nativeOutpaintLimit(geometry = editOutpaintGeometry()) {
+  return nativeBackend() && (geometry.finalWidth > 2048 || geometry.finalHeight > 2048
+    || geometry.finalWidth * geometry.finalHeight > 2_097_152)
+    ? 'Expand supports up to 2 MP and 2048 px per side. Reduce the canvas or turn off Native preserve.' : '';
 }
 
 function defaultEditOutpaintAspect(ref) {
@@ -14122,7 +14659,8 @@ function syncEditOutpaintPlacement(geometry = editOutpaintGeometry()) {
 function renderEditOutpaint() {
   const control = $('#editOutpaintControl');
   if (!control) return;
-  const available = state.view === 'edit' && OUTPAINT_EDIT_ENGINES.has(state.editEngine);
+  const available = state.view === 'edit' && OUTPAINT_EDIT_ENGINES.has(state.editEngine)
+    && (!nativeBackend() || ['krea2', 'qwen', 'klein9', 'klein4'].includes(state.editEngine));
   const enabled = available && state.editOutpaint;
   const geometry = editOutpaintGeometry();
   control.hidden = !available;
@@ -14172,8 +14710,8 @@ function renderEditOutpaint() {
   $('#editOutpaintScaleValue').textContent = `${state.editOutpaintScale}%`;
   $('#editOutpaintOutputValue').textContent = hasPreviewGeometry ? `${geometry.finalWidth} × ${geometry.finalHeight}` : '—';
   $('#editOutpaintOutputNote').textContent = !geometry.ref ? 'Add a source image to calculate the canvas.'
-    : (geometry.nativePreserve
-      ? `${geometry.ref.w} × ${geometry.ref.h} ${hasEditMask() ? 'masked subject' : 'source'} retained${geometry.limited ? ' · canvas limit applied' : (geometry.refineNeeded ? ' · SeedVR2 detail upscale' : '')}`
+    : nativeOutpaintLimit(geometry) || (geometry.nativePreserve
+      ? `${geometry.ref.w} × ${geometry.ref.h} ${hasEditMask() ? 'masked subject' : 'source'} retained${geometry.limited ? ' · canvas limit applied' : (geometry.refineNeeded && !nativeBackend() ? ' · SeedVR2 detail upscale' : '')}`
       : 'The source and generated canvas use the selected working resolution.');
   $('#editOutpaintHint').textContent = !geometry.ref ? 'Add the image you want to extend.'
     : (!geometry.valid ? 'Reduce Source on canvas or choose a different ratio to add space.'
@@ -14297,17 +14835,68 @@ function upscaleFinishSettings() {
   return {
     prefix,
     enabled: state[`${prefix}UpscaleEnabled`] === true,
+    method: state[`${prefix}UpscaleMethod`],
+    scale: state[`${prefix}UpscaleScale`],
     resolution: state[`${prefix}UpscaleResolution`],
     profile: state[`${prefix}UpscaleProfile`],
     noise: state[`${prefix}UpscaleNoise`],
   };
 }
 
+function imageFinishRequest(settings) {
+  if (!settings.enabled || (nativeBackend() && usingQwen21())) return undefined;
+  return nativeBackend() ? { enabled: true, ...NativeAdapter.imageFinishing(settings) }
+    : { enabled: true, resolution: settings.resolution, profile: settings.profile, noise: settings.noise };
+}
+
+function imageFinishLabel(method, savedModelName) {
+  if (method === 'neural') return savedModelName === undefined ? NativeAdapter.upscaleModel(lastMeta?.native).label
+    : NativeAdapter.upscaleModelLabel(savedModelName) || 'Neural upscale';
+  return method === 'lanczos' ? 'Resize' : 'SeedVR2';
+}
+
+async function ensureImageFinishSetup(finish) {
+  if (!nativeBackend() || !finish?.enabled) return true;
+  const choice = { engine: 'upscale', method: finish.method };
+  const readiness = NativeAdapter.readiness(lastMeta?.native, choice);
+  if (readiness.ready) return true;
+  saveForm();
+  if (readiness.busy) toast(readiness.message, true);
+  else await window.MixNativeModels?.open(choice);
+  return false;
+}
+
+function imageFinishingDetails(item) {
+  const finish = item.imageFinishing;
+  if (!finish) return [];
+  const requested = NativeAdapter.imageFinishing(finish.requested || item.nativeParams?.imageFinishing || {});
+  const phase = { upscale: 'Upscaling', complete: 'Complete', failed: 'Failed · original preserved', cancelled: 'Cancelled · original preserved' }[finish.phase] || 'Pending';
+  const details = [`<b>Image finishing:</b> ${escapeHtml(imageFinishLabel(requested.method, item.upscaleModelName || ''))} · ${requested.scale}× · ${phase}`];
+  if (Number.isFinite(finish.generationDurationMs)) details.push(`<b>Image generation:</b> ${formatDuration(finish.generationDurationMs)}`);
+  if (Number.isFinite(finish.upscaleDurationMs)) details.push(`<b>Upscale:</b> ${formatDuration(finish.upscaleDurationMs)}`);
+  if (Number.isFinite(finish.durationMs)) details.push(`<b>Total with finishing:</b> ${formatDuration(finish.durationMs)}`);
+  return details;
+}
+
+function restoreImageFinishSettings(prefix, item) {
+  if (nativeBackend() && (item.imageEngine === 'qwen21' || item.editEngine === 'qwen21' || item.nativeParams?.engine === 'qwen21')) return;
+  state[`${prefix}UpscaleEnabled`] = !!item.postUpscale && item.postUpscale.enabled !== false;
+  if (nativeBackend()) {
+    const finish = NativeAdapter.imageFinishing(item.postUpscale || {});
+    state[`${prefix}UpscaleMethod`] = finish.method;
+    state[`${prefix}UpscaleScale`] = finish.scale;
+  } else {
+    state[`${prefix}UpscaleResolution`] = [1440, 2160, 3840].includes(Number(item.postUpscale?.resolution)) ? Number(item.postUpscale.resolution) : 2160;
+    state[`${prefix}UpscaleProfile`] = item.postUpscale?.profile === 'balanced' ? 'balanced' : 'sharp';
+    state[`${prefix}UpscaleNoise`] = ['off', 'low', 'medium'].includes(item.postUpscale?.noise) ? item.postUpscale.noise : 'low';
+  }
+}
+
 function positionUpscaleFinish() {
   const control = $('#editUpscaleControl');
   const isEdit = state.view === 'edit';
   const isCreate = state.view === 'create';
-  control.hidden = !(isEdit || isCreate);
+  control.hidden = !(isEdit || isCreate) || (nativeBackend() && usingQwen21());
   control.classList.toggle('is-create', isCreate);
   if (isEdit) {
     const outpaint = $('#editOutpaintControl');
@@ -14338,7 +14927,30 @@ function renderEditUpscale() {
   details.setAttribute('aria-label', enabled
     ? `${expanded ? 'Hide' : 'Show'} upscale settings`
     : 'Enable Upscale from the switch to configure its settings');
-  $('#editUpscaleSummary').textContent = enabled ? `SeedVR2 · ${settings.resolution === 3840 ? '4K' : `${settings.resolution}p`}` : 'Off';
+  const native = nativeBackend();
+  const finish = native ? NativeAdapter.imageFinishing(settings) : null;
+  const summary = enabled ? (native ? `${imageFinishLabel(finish.method)} · ${finish.scale}×`
+    : `SeedVR2 · ${settings.resolution === 3840 ? '4K' : `${settings.resolution}p`}`) : 'Off';
+  $('#editUpscaleSummary').textContent = summary;
+  if (native && enabled) $('#editUpscaleSummary').innerHTML = `<span class="image-finish-model">${escapeHtml(imageFinishLabel(finish.method))}</span><span>· ${finish.scale}×</span>`;
+  $('#editUpscaleSummary').title = summary;
+  toggle.setAttribute('aria-label', native ? 'Enable final image upscale' : 'Enable final SeedVR2 upscale');
+  for (const id of ['editUpscaleResolution', 'editUpscaleProfile', 'editUpscaleNoise']) $('#' + id).closest('.edit-upscale-row').hidden = native;
+  for (const id of ['editUpscaleNativeMethodRow', 'editUpscaleNativeScaleRow']) $('#' + id).hidden = !native;
+  if (native) {
+    const model = NativeAdapter.upscaleModel(lastMeta?.native);
+    const chip = $('#editUpscaleNativeMethod [data-method="neural"]');
+    chip.textContent = model.label; chip.title = model.fileName;
+    chip.setAttribute('aria-label', model.fileName ? `Upscale with ${model.label}` : 'Choose an upscale model');
+    $$('#editUpscaleNativeMethod .chip').forEach((button) => {
+      const selected = button.dataset.method === finish.method;
+      button.classList.toggle('active', selected); button.setAttribute('aria-pressed', String(selected));
+    });
+    $$('#editUpscaleNativeScale .chip').forEach((button) => {
+      const selected = Number(button.dataset.scale) === finish.scale;
+      button.classList.toggle('active', selected); button.setAttribute('aria-pressed', String(selected));
+    });
+  }
   body.classList.toggle('expanded', expanded);
   body.inert = !expanded;
   body.setAttribute('aria-hidden', String(!expanded));
@@ -14379,6 +14991,16 @@ $$('#editUpscaleNoise .chip').forEach((button) => button.addEventListener('click
   renderEditUpscale();
   saveForm();
 }));
+for (const [id, key] of [['editUpscaleNativeMethod', 'method'], ['editUpscaleNativeScale', 'scale']]) {
+  $$('#' + id + ' .chip').forEach((button) => button.addEventListener('click', () => {
+    const settings = upscaleFinishSettings();
+    const finish = NativeAdapter.imageFinishing({ ...settings, [key]: button.dataset[key] });
+    state[`${settings.prefix}UpscaleMethod`] = finish.method;
+    state[`${settings.prefix}UpscaleScale`] = finish.scale;
+    renderEditUpscale();
+    saveForm();
+  }));
+}
 $('#editAspectToggle').addEventListener('click', () => {
   const open = $('#editAspectToggle').getAttribute('aria-expanded') !== 'true';
   $('#editAspectToggle').setAttribute('aria-expanded', String(open));
@@ -14664,6 +15286,7 @@ function renderVideoQualityControl() {
   const quality = videoQualityActive();
   control.hidden = !visible;
   control.querySelectorAll('[data-video-quality]').forEach((button) => {
+    button.hidden = false;
     const active = (button.dataset.videoQuality === 'quality') === quality;
     button.classList.toggle('active', active);
     button.setAttribute('aria-pressed', String(active));
@@ -14784,7 +15407,7 @@ function videoStepSpecification() {
       ? { value: 33, editable: false, hint: '30 guided Dev + 3 distilled refinement steps' }
       : { value: 11, editable: false, hint: '8 distilled + 3 deterministic refinement steps' };
   }
-  if (state.vidEngine === 'ltx' && state.vidFace && !state.vidRef) {
+  if (state.vidEngine === 'ltx_faceid' || state.vidEngine === 'ltx' && state.vidFace && !state.vidRef) {
     return { value: 8, editable: false, hint: 'Face ID base schedule · fixed' };
   }
   return {
@@ -14960,7 +15583,7 @@ function renderGenerationDefaultSummaries() {
   if (seed) seed.textContent = seedMode === 'fixed' ? `Fixed · ${value('defaultSeedValue', '0')}` : 'Random';
   if (create) create.textContent = `${value('defaultCreateSteps')} steps · CFG ${value('defaultCreateCfg')} · Batch ${value('defaultCreateBatch')}`;
   if (edit) edit.textContent = `${value('defaultEditSteps')} steps · CFG ${value('defaultEditCfg')} · Batch ${value('defaultEditBatch')}`;
-  if (video) video.textContent = `${value('defaultVideoDuration')} seconds · Motion ${value('defaultVideoMotion')}`;
+  if (video) video.textContent = nativeBackend() ? `${value('defaultVideoDuration')} seconds` : `${value('defaultVideoDuration')} seconds · Motion ${value('defaultVideoMotion')}`;
   if (presets) {
     const cards = mediaPreferenceControlValue('defaultPresetCards') ? 'Cards on' : 'Cards off';
     const treatment = mediaPreferenceControlValue('defaultPresetVisualTreatment') ? 'Visual treatment on' : 'Direct format';
@@ -14995,7 +15618,18 @@ function applyCurrentGenerationDefaults() {
   toast(`${label} defaults applied`);
 }
 
-async function loadUserPreferences() {
+function generationDraftSnapshot() {
+  return JSON.stringify({
+    view: state.view, imageEngine: state.imageEngine, editEngine: state.editEngine, vidEngine: state.vidEngine,
+    tuning: state.generationTuning,
+    controls: ['#stepsInput', '#cfgInput', '#batchInput', '#seedInput', '#negativePromptInput', '#denoiseInput', '#vidDur', '#vidFree']
+      .map((selector) => $(selector)?.value),
+  });
+}
+
+async function loadUserPreferences(options = {}) {
+  const initialize = options.initializeGeneration === true && !workspaceFormRestored && !generationPreferencesInitialized;
+  const draftBeforeLoad = initialize ? generationDraftSnapshot() : null;
   try {
     const prefs = await api('/api/preferences');
     state.userDefaults = prefs.defaults || state.userDefaults;
@@ -15003,7 +15637,13 @@ async function loadUserPreferences() {
     state.contextOverrides = prefs.contextOverrides || {};
     renderGenerationDefaults();
     renderAssetPickerPreferenceControl();
-    applyGenerationDefaults();
+    // Reading Preferences must not replace an autosaved or currently edited
+    // draft. Only a new workspace receives defaults, once, if still untouched.
+    if (initialize && !generationPreferencesInitialized && generationDraftSnapshot() === draftBeforeLoad) {
+      state.generationTuning = { create: null, edit: null, video: null };
+      applyGenerationDefaults();
+    }
+    if (options.initializeGeneration === true) generationPreferencesInitialized = true;
     renderPromptComposer();
   } catch { /* profile gate handles auth */ }
 }
@@ -15300,7 +15940,7 @@ function wireLoraCard(card, l, idx, arr) {
     e.stopPropagation();
     openActionMenu(menuBtn, [
       { label: 'Set thumbnail', icon: 'image', action: () => setLoraThumb(l.name) },
-      state.view !== 'video' && !l.managed ? {
+      !nativeBackend() && state.view !== 'video' && !l.managed ? {
         label: l.strengthHunt ? 'Strength Hunt: On' : 'Strength Hunt: Off',
         detail: l.strengthHunt ? 'Tap to remove this LoRA from the comparison' : `Compare from 0 to ${Number(l.strength).toFixed(2)} (maximum magnitude 2)`,
         icon: 'process',
@@ -15570,7 +16210,7 @@ function renderLoraPicker(query) {
     listEl.appendChild(none);
   }
   const inStack = loraPickHandler ? loraPickExcluded : new Set(curLoras().map((l) => l.name));
-  const names = loraOptionsFor('').filter((n) => !inStack.has(n) && (!q || n.toLowerCase().includes(q)));
+  const names = loraOptionsFor('').filter((n) => !inStack.has(n) && (!q || prettyLora(n).toLowerCase().includes(q)));
   if (!names.length && !loraPickAllowNone) {
     listEl.innerHTML = '<div class="queue-empty">No matching LoRAs.</div>';
     return;
@@ -15616,7 +16256,10 @@ window.addEventListener('pointerup', (event) => {
 window.addEventListener('pointercancel', (event) => {
   if (loraPickPointerCandidate?.pointerId === event.pointerId) loraPickPointerCandidate = null;
 }, true);
-function prettyLora(name) { return name.replace(/\.safetensors$/i, '').split(/[\\/]/).pop(); }
+function prettyLora(name) {
+  const label = nativeBackend() ? (state.metaLorasInfo[name]?.displayName || state.metaLorasInfo[name]?.name || name) : name;
+  return String(label).replace(/\.safetensors$/i, '').split(/[\\/]/).pop();
+}
 function editEngineLabel(engine) {
   if (engine === 'krea2') return 'Krea2';
   if (engine === 'krea2ref') return 'Krea 2 Edit';
@@ -15628,6 +16271,11 @@ function editEngineLabel(engine) {
 }
 
 const VIDEO_ENGINE_TASKS = {
+  ltx_faceid: {
+    task: 'Character Performance', model: 'LTX Face ID', detail: 'Face reference + optional voice',
+    copy: 'Animate a reference identity at 24 fps, with an optional voice recording.',
+    preview: { type: 'motion', tone: 'ltx' },
+  },
   ltx: {
     task: 'Cinematic Video', model: 'LTX 2.3',
     detail: 'Text or image + audio',
@@ -15680,7 +16328,7 @@ const VIDEO_ENGINE_TASKS = {
 };
 
 const EDIT_ENGINE_TASKS = {
-  qwen21: { task: 'Detailed Image Editing', model: 'Qwen Image 2.1', copy: 'Follow detailed instructions and combine references. Research and evaluation only.' },
+  qwen21: { task: 'Detailed Image Editing', model: 'Qwen Image 2.1', copy: 'Follow detailed instructions and combine up to ten references. Research and evaluation only.' },
   klein9: {
     task: 'Precision Editing', model: 'Flux Klein 9B',
     copy: 'Best detail retention and instruction fit.',
@@ -15751,7 +16399,11 @@ function renderEngineInfoList(kind = 'video') {
     : normalizedOrder.filter((engine) => engine !== 'eros').concat(normalizedOrder.includes('eros') ? ['eros'] : []);
   guideOrder.forEach((engine) => {
     if (!featureEnabled(features[engine])) return;
-    const definition = definitions[engine];
+    const definition = nativeBackend() && editing && engine === 'krea2'
+      ? { ...definitions[engine], task: 'Image edits and inpainting', copy: 'Edit the whole image or select an area with a brush or box.' }
+      : nativeBackend() && editing && engine === 'qwen'
+        ? { ...definitions[engine], copy: 'Follow instructions, edit selected areas, and combine up to three reference images.' }
+        : definitions[engine];
     const button = document.createElement('button');
     button.type = 'button';
     button.className = 'engine-info-card';
@@ -15809,7 +16461,7 @@ function renderEngineInfoList(kind = 'video') {
 
 function renderEditModelSummary() {
   const definition = EDIT_ENGINE_TASKS[state.editEngine] || EDIT_ENGINE_TASKS.klein4;
-  const task = editOutpaintActive() ? 'Expand Canvas'
+  const task = editOutpaintActive() ? 'Expand Canvas' : nativeBackend() ? (state.editEngine === 'qwen21' ? definition.task : hasEditMask() ? 'Edit Selected Area' : ['klein9', 'klein4', 'krea2ref', 'krea2remix'].includes(state.editEngine) ? definition.task : state.editEngine === 'qwen' ? 'Combine Images' : 'Image edits and inpainting')
     : (hasEditMask() ? 'Edit Selected Area' : definition.task);
   $('#editEngineSelected').textContent = definition.model;
   $('#editEngineNote').textContent = task;
@@ -17136,7 +17788,7 @@ function openDirectorWorkflowChooser() {
 }
 
 function openDirectorMode(project, options = {}) {
-  if (state.vidEngine !== 'ltx') return;
+  if (nativeBackend() || state.vidEngine !== 'ltx') return;
   if (project) state.directorProject = directorNormalizeClientProject(project);
   if (!state.directorProject) {
     const key = directorStorageKey();
@@ -18293,6 +18945,7 @@ window.addEventListener('resize', () => {
 
 $('#installQwen21Models').addEventListener('click', async () => {
   if (!state.profileIsOwner) return;
+  if (nativeBackend()) return window.MixNativeModels?.open({ engine: 'qwen21' });
   try {
     await openInitialSetup({ components: ['qwen21'], initialStep: 'install' });
     await startSetupDependencies(['qwen21']);
@@ -18317,12 +18970,15 @@ function renderImageModel() {
     const active = button.dataset.imageEngine === state.imageEngine;
     button.classList.toggle('active', active);
     button.setAttribute('aria-pressed', String(active));
+    if (nativeBackend()) button.hidden = !featureEnabled('image.' + button.dataset.imageEngine);
   });
 }
 function renderQwen21Sampling() {
   const active = usingQwen21();
   const panel = $('#qwen21SamplingPanel');
   panel.hidden = !active;
+  const transparencyNote = $('#qwen21NativeTransparencyNote');
+  if (transparencyNote) transparencyNote.hidden = !nativeBackend();
   const anchor = state.view === 'edit' ? $('#editAspectControl') : $('#kreaModelPanel');
   if (panel.previousElementSibling !== anchor) anchor.after(panel);
   const quality = state.qwen21Steps === 40;
@@ -18347,9 +19003,10 @@ $$('#imageEngineRow button').forEach((button) => button.addEventListener('click'
   const originalView = state.view;
   const originalMode = state.createMode;
   const engine = button.dataset.imageEngine;
+  if (!featureEnabled('image.' + engine)) return;
   if (engine === state.imageEngine) { setImageModelExpanded(false); return; }
-  let vramGb = setupViewStatus?.hardware?.vramGb || 0;
-  if (engine === 'qwen21' && !state.imageResolutions?.qwen21 && !vramGb) {
+  let vramGb = nativeBackend() ? Number(lastMeta?.native?.memoryPolicy?.physicalVramGb) || 0 : setupViewStatus?.hardware?.vramGb || 0;
+  if (!nativeBackend() && engine === 'qwen21' && !state.imageResolutions?.qwen21 && !vramGb) {
     const info = await api('/api/setup/status').catch(() => null);
     vramGb = info?.hardware?.vramGb || 0;
   }
@@ -18382,18 +19039,19 @@ $('#editModelHeader').addEventListener('click', () => {
 });
 
 function videoDurationMax(engine) {
-  if (engine === 'scail') return 60;
+  if (engine === 'scail') return nativeBackend() ? 241 / (state.vidScailFps === 24 ? 24 : 16) : 60;
   if (engine === 'wan-animate2') {
     const performanceSeconds = Number(state.vidDrive?.dur) || 0;
     return performanceSeconds > 0 ? Math.max(1, Math.min(15, performanceSeconds)) : 15;
   }
   if (engine === 'ltx' && cameraMotionReferenceSelected()) return cameraMotionGuideLimit();
-  if (engine === 'ltx' || engine === 'ltx25') return 20;
+  if (engine === 'ltx' || engine === 'ltx25' || engine === 'ltx_faceid') return 20;
   if (engine === 'h3') return h3LongContextActive() ? 120 : 15;
   return 15;
 }
 
 function videoDurationMin(engine) {
+  if (engine === 'scail' && nativeBackend()) return 5 / (state.vidScailFps === 24 ? 24 : 16);
   return engine === 'h3' ? 5 : 1;
 }
 
@@ -18401,11 +19059,15 @@ const videoDurationInteraction = {
   pointerId: null,
   startX: 0,
   startY: 0,
+  lastX: 0,
+  rawValue: 0,
+  initialValue: 0,
+  usedFine: false,
+  moved: false,
   fine: false,
   zooming: false,
   returning: false,
   anchorProgress: 0,
-  holdTimer: 0,
   zoomTimer: 0,
   snapTimer: 0,
   scaleTimer: 0,
@@ -18413,6 +19075,28 @@ const videoDurationInteraction = {
 };
 
 function clampVideoDurationInput(input, engine, { preserveRange = false } = {}) {
+  if (engine === 'scail' && nativeBackend()) {
+    const fps = state.vidScailFps === 24 ? 24 : 16;
+    const requested = Number(input.value);
+    if (input.dataset.durationGrid !== 'scail') input.dataset.priorDurationStep = input.dataset.fullStep || input.step || '0.1';
+    input.dataset.durationGrid = 'scail';
+    input.dataset.fullMin = String(5 / fps);
+    input.dataset.fullMax = String(241 / fps);
+    input.dataset.fullStep = String(4 / fps);
+    if (!preserveRange) {
+      input.min = input.dataset.fullMin;
+      input.max = input.dataset.fullMax;
+      input.step = input.dataset.fullStep;
+    }
+    input.value = String(NativeAdapter.scailDuration(requested, fps));
+    return 241 / fps;
+  }
+  if (input.dataset.durationGrid === 'scail') {
+    input.dataset.fullStep = input.dataset.priorDurationStep || '0.1';
+    input.step = input.dataset.fullStep;
+    delete input.dataset.durationGrid;
+    delete input.dataset.priorDurationStep;
+  }
   const min = videoDurationMin(engine);
   const step = Math.max(0.001, Number(input.dataset.fullStep) || Number(input.step) || 1);
   const rawMax = videoDurationMax(engine);
@@ -18435,6 +19119,7 @@ function clampVideoDurationInput(input, engine, { preserveRange = false } = {}) 
 function formatVideoDuration(value) {
   const number = Number(value);
   if (!Number.isFinite(number)) return '5';
+  if (state.vidEngine === 'scail' && nativeBackend()) return number.toFixed(3).replace(/\.?0+$/, '');
   return number.toFixed(1).replace(/\.0$/, '');
 }
 
@@ -18455,9 +19140,10 @@ function renderVideoDurationSlider() {
   slider.style.setProperty('--duration-progress', `${progress}%`);
   slider.style.setProperty('--duration-visual-progress', `${progress}%`);
   const manual = $('#vidDurManual');
-  manual.min = input.dataset.fullMin || String(min);
-  manual.max = input.dataset.fullMax || String(max);
-  manual.step = input.dataset.fullStep || input.step || '0.1';
+  manual.min = input.dataset.durationGrid === 'scail' ? formatVideoDuration(input.dataset.fullMin) : input.dataset.fullMin || String(min);
+  manual.max = input.dataset.durationGrid === 'scail' ? formatVideoDuration(input.dataset.fullMax) : input.dataset.fullMax || String(max);
+  // Manual entry accepts seconds; the native SCAIL control snaps them to whole model frame groups.
+  manual.step = input.dataset.durationGrid === 'scail' ? 'any' : input.dataset.fullStep || input.step || '0.1';
   if (document.activeElement !== manual) manual.value = displayValue;
   $('#vidDurBubble').textContent = displayValue;
   $('#vidDurMin').textContent = `${formatVideoDuration(min)}s`;
@@ -18507,17 +19193,15 @@ function syncVideoDurationLimit() {
   });
   const cameraGuided = state.vidEngine === 'ltx' && cameraMotionReferenceSelected();
   const longLtx = state.vidEngine === 'ltx' && Number(durationInput.value) > 15;
-  $('#vidDurationHint').textContent = videoDurationInteraction.fine
-    ? 'Fine tune · 0.1s steps'
+  const scail = state.vidEngine === 'scail' && nativeBackend();
+  $('#vidDurationHint').textContent = scail
+    ? `${Math.round(Number(durationInput.value) * state.vidScailFps)} frames · ${state.vidScailFps} fps · drag up for precision`
+    : videoDurationInteraction.fine
+    ? '0.1s precision · drag down for full range'
     : (cameraGuided
-      ? `${formatVideoDuration(max)}s max · hold for tenths`
-      : (longLtx ? 'Long clip · slower, higher memory' : 'Whole-second snap · hold for tenths'));
+      ? `${formatVideoDuration(max)}s max · drag up for precision`
+      : (longLtx ? 'Long clip · drag up for precision' : 'Drag up for 0.1s precision'));
   renderVideoDurationSlider();
-}
-
-function clearVideoDurationHold() {
-  if (videoDurationInteraction.holdTimer) clearTimeout(videoDurationInteraction.holdTimer);
-  videoDurationInteraction.holdTimer = 0;
 }
 
 function clearVideoDurationZoomTransition() {
@@ -18552,13 +19236,14 @@ function activateFineVideoDuration() {
   const value = Math.max(fullMin, Math.min(fullMax, Number(input.value) || fullMin));
   const windowSize = Math.min(2, fullMax - fullMin);
   const anchor = Math.max(0, Math.min(1, videoDurationInteraction.anchorProgress));
-  const fineMin = Number((value - anchor * windowSize).toFixed(4));
+  const fineMin = Number(Math.max(fullMin, Math.min(fullMax - windowSize, value - anchor * windowSize)).toFixed(1));
   const fineMax = Number((fineMin + windowSize).toFixed(4));
   clearVideoDurationZoomTransition();
   videoDurationInteraction.fine = true;
+  videoDurationInteraction.usedFine = true;
   $('#vidDurationSlider').classList.add('fine');
-  input.min = String(fineMin);
-  input.max = String(fineMax);
+  input.min = String(input.dataset.durationGrid === 'scail' ? Math.max(fullMin, fineMin) : fineMin);
+  input.max = String(input.dataset.durationGrid === 'scail' ? Math.min(fullMax, fineMax) : fineMax);
   input.step = 'any';
   input.value = String(value);
   updateVideoDurationFromControl();
@@ -18584,8 +19269,8 @@ function enterFineVideoDuration() {
     mark.style.setProperty('--duration-tick-shift', `${shift.toFixed(1)}px`);
   });
   slider.classList.add('zooming');
-  const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  videoDurationInteraction.zoomTimer = setTimeout(activateFineVideoDuration, reduceMotion ? 0 : 170);
+  // Scale changes respond to the gesture immediately. Tick motion is purely visual.
+  activateFineVideoDuration();
 }
 
 function exitFineVideoDuration({ immediate = false } = {}) {
@@ -18638,6 +19323,11 @@ function updateVideoDurationFromControl() {
 
 function animateVideoDurationSnap() {
   const input = $('#vidDur');
+  if (state.vidEngine === 'scail' && nativeBackend()) {
+    clampVideoDurationInput(input, 'scail');
+    updateVideoDurationFromControl();
+    return;
+  }
   const min = Number(input.dataset.fullMin) || 1;
   const max = Number(input.dataset.fullMax) || videoDurationMax(state.vidEngine);
   const snapped = Math.max(min, Math.min(max, Math.round(Number(input.value) || min)));
@@ -18675,7 +19365,7 @@ function updateVideoTuningSummary() {
   const summary = state.vidEngine === 'wan-animate2'
     ? `${formatVideoDuration(duration)}s · source timing + audio`
     : scailMode
-    ? `${duration}s · ${scailMode}`
+    ? `${formatVideoDuration(duration)}s · ${scailMode}`
     : (motionVisible ? `${duration}s · motion ${motion}` : `${duration}s`);
   $('#vidControlsNote').textContent = summary;
   $('#vidFreeVal').textContent = String(motion);
@@ -19029,19 +19719,22 @@ $('#loraPresetsBtn').addEventListener('click', () => {
 /* ------------------------------------------------------------------ */
 
 function editReferenceCapacity() {
+  if (state.editEngine === 'qwen21') return 10;
   if (state.editEngine === 'krea2' || editOutpaintActive()) return 1;
   if (state.editEngine === 'krea2ref') return 2;
-  return state.refs.length;
+  return Math.min(3, state.refs.length);
 }
 
 function renderRefs({ preservePromptComposer = false } = {}) {
+  if (smartMaskController && smartMaskController.sourceName !== state.refs[0]?.name) cancelSmartMaskRequest();
   const row = $('#refRow');
   row.innerHTML = '';
   // Begin with one source image. Multi-reference engines reveal additional
   // slots only when requested, keeping this flow aligned with Create.
   const maxSlots = editReferenceCapacity();
+  while (state.refs.length < maxSlots) state.refs.push(null);
   const populatedSlots = state.refs.reduce((highest, ref, index) => ref ? Math.max(highest, index + 1) : highest, 1);
-  const requestedSlots = Math.max(1, Math.min(3, Math.round(Number(state.editRefSlots) || 1)));
+  const requestedSlots = Math.max(1, Math.min(maxSlots, Math.round(Number(state.editRefSlots) || 1)));
   const visibleSlots = Math.max(1, Math.min(maxSlots, Math.max(requestedSlots, populatedSlots)));
   state.editRefSlots = visibleSlots;
   row.dataset.slots = String(visibleSlots);
@@ -19240,6 +19933,7 @@ $('#animateRouteEnd').addEventListener('click', () => {
 
 /* Send a generated video to the Video tab as the SCAIL 2 motion input */
 async function sendVideoAsDrive(it, v) {
+  if (!scailMotionAvailable()) return toast('SCAIL 2 motion transfer is unavailable on the connected computer.', true);
   const options = arguments[2] || {};
   try {
     toast('Loading video…');
@@ -19351,7 +20045,7 @@ function galleryImageDestinationActions(item, { includeReuse = true } = {}) {
   return [
     { label: 'Edit', detail: 'Use as an Edit reference', icon: 'edit', tone: 'edit', action: () => useAsRef(item) },
     { label: 'Image guide', detail: 'Start an image-to-image generation', icon: 'first-frame', tone: 'reuse', action: () => useGalleryItemAsGuide(item, 'image') },
-    { label: 'Depth guide', detail: 'Preserve camera and scene structure', icon: 'depth', tone: 'reuse', action: () => useGalleryItemAsGuide(item, 'depth') },
+    (!nativeBackend() || NativeAdapter.depthAvailable(lastMeta?.native)) ? { label: 'Depth guide', detail: 'Preserve camera and scene structure', icon: 'depth', tone: 'reuse', action: () => useGalleryItemAsGuide(item, 'depth') } : null,
     { label: 'First frame', detail: 'Start a video here', icon: 'first-frame', tone: 'video', action: () => sendToVideoTab(item, 'start') },
     { label: 'Last frame', detail: 'End a video here', icon: 'last-frame', tone: 'video', action: () => sendToVideoTab(item, 'end') },
     experimentalFeaturesEnabled() ? { label: 'Create 3D splat', detail: 'Experimental · photo to 3D', icon: 'depth', action: () => prepareSplatOrbit(item) } : null,
@@ -19552,6 +20246,7 @@ function insertH3ReferenceTag(tag) {
 
 function h3ReferenceAccept() {
   const refs = h3References();
+  if (nativeBackend() && h3ReferenceCount() >= 12) return '';
   return Object.entries(H3_REFERENCE_LIMITS)
     .filter(([kind, limit]) => refs[kind].length < limit)
     .map(([kind]) => `${kind.slice(0, -1)}/*`)
@@ -19567,15 +20262,27 @@ function h3ReferenceKind(asset) {
 }
 
 async function prepareH3ReferenceAsset(asset) {
-  if (!asset || h3ReferenceKind(asset) !== 'videos') return asset;
-  if (Number(asset.w) > 0 && Number(asset.h) > 0) return asset;
+  const kind = h3ReferenceKind(asset);
+  if (!asset || kind === 'images') return asset;
+  if (Number(asset.dur) > 0 && (kind === 'audios' || (Number(asset.w) > 0 && Number(asset.h) > 0))) return asset;
   const metadata = await directorProbeVideo(asset.url || `/api/input?name=${encodeURIComponent(asset.name)}`);
   if (metadata.width > 0 && metadata.height > 0) {
     asset.w = metadata.width;
     asset.h = metadata.height;
   }
   if (metadata.seconds > 0 && !(Number(asset.dur) > 0)) asset.dur = metadata.seconds;
+  if (nativeBackend() && !(Number(asset.dur) > 0)) throw new Error('Could not read this reference clip. Try an H.264 MP4 or a WAV/MP3 audio file.');
   return asset;
+}
+
+function prepareNativeH3ReferenceTrim(asset) {
+  if (!nativeBackend() || h3ReferenceKind(asset) === 'images') return false;
+  const duration = Number(asset.dur);
+  const start = Math.max(0, Math.min(Number(asset.trimStart) || 0, Math.max(0, duration - .1)));
+  const requestedEnd = Number(asset.trimEnd) > start ? Number(asset.trimEnd) : duration;
+  asset.trimStart = start;
+  asset.trimEnd = Math.min(duration, requestedEnd, start + 15);
+  return requestedEnd - start > 15;
 }
 
 function refreshH3ReferenceResolution() {
@@ -19587,19 +20294,25 @@ function refreshH3ReferenceResolution() {
 
 async function addH3Reference(asset) {
   if (!asset) return;
-  await prepareH3ReferenceAsset(asset);
+  if (nativeBackend() && h3ReferenceCount() >= 12) return toast('H3 supports up to 12 reference inputs.', true);
+  try { await prepareH3ReferenceAsset(asset); }
+  catch (error) { toast(error.message, true); return; }
+  const limited = prepareNativeH3ReferenceTrim(asset);
   const kind = h3ReferenceKind(asset);
   const refs = h3References();
+  if (nativeBackend() && h3ReferenceCount() >= 12) return toast('H3 supports up to 12 reference inputs.', true);
   if (refs[kind].length >= H3_REFERENCE_LIMITS[kind]) {
     toast(`H3 already has the maximum number of ${kind}`, true);
     return;
   }
   refs[kind].push(asset);
+  const addedIndex = refs[kind].length - 1;
   state.vidH3RefSlots = Math.max(1, Number(state.vidH3RefSlots) || 1, h3ReferenceCount());
   renderH3References();
   renderPromptComposer();
   refreshH3ReferenceResolution();
   saveForm();
+  if (limited) { toast('H3 uses up to 15 seconds per reference. Choose the section to use.'); await openH3ReferenceTrim(kind, addedIndex); }
 }
 
 function pickH3Reference() {
@@ -19612,7 +20325,9 @@ async function replaceH3Reference(kind, index, asset) {
   const refs = h3References();
   const current = refs[kind]?.[index];
   if (!current || !asset) return;
-  await prepareH3ReferenceAsset(asset);
+  try { await prepareH3ReferenceAsset(asset); }
+  catch (error) { toast(error.message, true); return; }
+  const limited = prepareNativeH3ReferenceTrim(asset);
   if (h3ReferenceKind(asset) !== kind) {
     toast(`Choose another ${kind.slice(0, -1)}`, true);
     return;
@@ -19625,6 +20340,7 @@ async function replaceH3Reference(kind, index, asset) {
   saveForm();
   const labels = { images: 'Picture', videos: 'Video', audios: 'Audio' };
   toast(`${labels[kind]} ${index + 1} replaced · prompt kept`);
+  if (limited) await openH3ReferenceTrim(kind, index);
 }
 
 function pickH3ReferenceReplacement(kind, index) {
@@ -19675,25 +20391,40 @@ async function drawH3ReferenceTrimFilmstrip() {
   context.scale(dpr, dpr);
   context.fillStyle = 'rgba(255,255,255,.04)';
   context.fillRect(0, 0, width, height);
+  if (trim.kind === 'audios') {
+    context.strokeStyle = 'rgba(160,140,255,.6)';
+    context.beginPath(); context.moveTo(0, height / 2); context.lineTo(width, height / 2);
+    for (let index = 0; index <= 10; index += 1) { const x = index * width / 10; context.moveTo(x, height / 2 - 6); context.lineTo(x, height / 2 + 6); }
+    context.stroke();
+    return;
+  }
+  const video = document.createElement('video');
+  const waitFor = (event, action) => new Promise((resolve, reject) => {
+    const cleanup = () => { clearTimeout(timer); video.removeEventListener(event, done); video.removeEventListener('error', failed); };
+    const done = () => { cleanup(); resolve(); };
+    const failed = () => { cleanup(); reject(new Error('Preview frame unavailable')); };
+    const timer = setTimeout(failed, 5000);
+    video.addEventListener(event, done, { once: true });
+    video.addEventListener('error', failed, { once: true });
+    try { action(); } catch { failed(); }
+  });
   try {
-    const video = document.createElement('video');
     video.muted = true;
     video.playsInline = true;
     video.preload = 'auto';
-    video.src = trim.asset.url || `/api/input?name=${encodeURIComponent(trim.asset.name)}`;
-    await new Promise((resolve, reject) => {
-      video.onloadedmetadata = resolve;
-      video.onerror = () => reject(new Error('Could not read video preview'));
+    await waitFor('loadeddata', () => {
+      video.src = trim.asset.url || `/api/input?name=${encodeURIComponent(trim.asset.name)}`;
+      video.load();
     });
     const count = Math.max(6, Math.floor(width / 58));
     const tileWidth = width / count;
-    const seek = (time) => new Promise((resolve) => {
-      video.onseeked = resolve;
-      video.currentTime = time;
-    });
+    const seek = (time) => Math.abs(video.currentTime - time) < .001
+      ? Promise.resolve()
+      : waitFor('seeked', () => { video.currentTime = time; });
     for (let index = 0; index < count; index += 1) {
       if (token !== h3ReferenceTrimFilmstripToken || h3ReferenceTrimState !== trim) return;
       await seek(Math.max(0, Math.min(trim.duration - .05, ((index + .5) / count) * trim.duration)));
+      if (token !== h3ReferenceTrimFilmstripToken || h3ReferenceTrimState !== trim) return;
       const scale = Math.max(tileWidth / (video.videoWidth || 1), height / (video.videoHeight || 1));
       const drawWidth = (video.videoWidth || 1) * scale;
       const drawHeight = (video.videoHeight || 1) * scale;
@@ -19705,10 +20436,14 @@ async function drawH3ReferenceTrimFilmstrip() {
       context.restore();
     }
   } catch { /* The range remains fully usable without decorative frames. */ }
+  finally { video.removeAttribute('src'); video.load(); }
 }
 
 function closeH3ReferenceTrim() {
   const video = $('#h3ReferenceTrimVideo');
+  h3ReferenceTrimState = null;
+  video.onloadedmetadata = null;
+  video.onerror = null;
   video.pause();
   video.removeAttribute('src');
   video.load();
@@ -19720,9 +20455,15 @@ function closeH3ReferenceTrim() {
 
 async function openH3ReferenceTrim(kind, index) {
   const asset = h3References()[kind]?.[index];
-  if (!asset || kind !== 'videos') return;
-  await prepareH3ReferenceAsset(asset);
+  if (!asset || !['videos', 'audios'].includes(kind)) return;
+  try { await prepareH3ReferenceAsset(asset); }
+  catch (error) { toast(error.message, true); return; }
   const video = $('#h3ReferenceTrimVideo');
+  const audio = kind === 'audios';
+  $('#h3ReferenceTrimThumb').hidden = audio;
+  $('#h3ReferenceTrimExpand').hidden = audio;
+  $('#h3ReferenceTrimWave').setAttribute('aria-label', `${audio ? 'Audio' : 'Video'} trim range. Drag either edge to adjust the selection.`);
+  video.muted = !audio;
   const src = asset.url || `/api/input?name=${encodeURIComponent(asset.name)}`;
   h3ReferenceTrimState = {
     kind,
@@ -19733,14 +20474,23 @@ async function openH3ReferenceTrim(kind, index) {
     end: Math.max(0, Number(asset.trimEnd) || Number(asset.dur) || 0),
     drag: null,
   };
-  $('#h3ReferenceTrimTitle').textContent = `Trim ${asset.label || `Video ${index + 1}`}`;
-  video.src = src;
+  $('#h3ReferenceTrimTitle').textContent = `Trim ${asset.label || `${audio ? 'Audio' : 'Video'} ${index + 1}`}`;
+  video.pause();
+  video.controls = false;
+  $('#h3ReferenceTrimThumb').classList.remove('expanded');
+  setInlineVideoExpandIcon($('#h3ReferenceTrimExpand'), false, 'reference video');
+  $('#h3ReferenceTrimPlayhead').style.display = 'none';
+  $('#h3ReferenceTrimApply').disabled = true;
+  video.onerror = () => toast(audio ? 'This audio could not be played. Try a WAV or MP3 file.' : 'This video could not be played. Try an MP4 with H.264 video.', true);
   video.onloadedmetadata = () => {
     const trim = h3ReferenceTrimState;
     if (!trim || trim.asset !== asset) return;
-    trim.duration = Number(video.duration) || trim.duration || 0;
+    if (!Number.isFinite(video.duration) || video.duration <= 0) return;
+    trim.duration = video.duration;
+    $('#h3ReferenceTrimApply').disabled = false;
     trim.start = Math.min(trim.start, Math.max(0, trim.duration - .5));
-    trim.end = Math.max(trim.start + .5, Math.min(trim.end || trim.duration, trim.duration));
+    trim.end = Math.min(trim.duration, Math.max(trim.start + .5, Math.min(trim.end || trim.duration, trim.duration)), nativeBackend() ? trim.start + 15 : Infinity);
+    $('#h3ReferenceTrimReset').textContent = nativeBackend() && trim.duration > 15 ? 'First 15 seconds' : `Use full ${audio ? 'audio' : 'video'}`;
     asset.dur = trim.duration;
     asset.w = Number(asset.w) || Number(video.videoWidth) || 0;
     asset.h = Number(asset.h) || Number(video.videoHeight) || 0;
@@ -19748,6 +20498,8 @@ async function openH3ReferenceTrim(kind, index) {
     layoutH3ReferenceTrim();
     drawH3ReferenceTrimFilmstrip();
   };
+  video.src = src;
+  video.load();
   $('#h3ReferenceTrimSheet').classList.add('show');
   syncSheetScrollLock();
   requestAnimationFrame(layoutH3ReferenceTrim);
@@ -19772,11 +20524,12 @@ function openH3ReferenceTools(anchor, entry) {
       label: 'Crop picture', detail: 'Reframe this reference', icon: 'crop', tone: 'edit',
       action: () => openInputImageCrop(asset, (next) => commitH3ReferenceEdit(kind, index, next), `Crop ${label}`),
     });
-  } else if (kind === 'videos') {
+  } else if (kind === 'videos' || kind === 'audios') {
     items.push({
       label: 'Preview and trim', detail: 'Choose the section H3 receives', icon: 'trim', tone: 'video',
       action: () => openH3ReferenceTrim(kind, index),
-    }, {
+    });
+    if (kind === 'videos') items.push({
       label: 'Extract first frame', detail: 'Add it as a Picture reference', icon: 'first-frame', tone: 'reuse',
       action: () => addH3ReferenceFirstFrame(asset),
     });
@@ -20099,7 +20852,7 @@ function renderH3References() {
     assets.push({ kind: 'videos', asset, index, tag: `<Video ${index + 1}>`, extraTag });
   });
   refs.audios.forEach((asset, index) => assets.push({ kind: 'audios', asset, index, tag: `<Audio ${++audioIndex}>` }));
-  const requestedSlots = Math.max(1, Math.min(15, Math.round(Number(state.vidH3RefSlots) || 1)));
+  const requestedSlots = Math.max(1, Math.min(nativeBackend() ? 12 : 15, Math.round(Number(state.vidH3RefSlots) || 1)));
   const visibleSlots = Math.max(assets.length, requestedSlots);
   state.vidH3RefSlots = visibleSlots;
   list.dataset.slots = String(visibleSlots);
@@ -20217,7 +20970,8 @@ function renderH3References() {
     }
     list.appendChild(slot);
   }
-  $('#vidH3AddReference').hidden = visibleSlots >= 15 || !h3ReferenceAccept();
+  $('#vidH3AddReference').hidden = visibleSlots >= (nativeBackend() ? 12 : 15) || !h3ReferenceAccept();
+  applyNativeControls();
 }
 
 $$('#vidH3ModeRow [data-h3-mode]').forEach((button) => button.addEventListener('click', () => {
@@ -20280,7 +21034,7 @@ $$('#vidH3RefSize [data-h3-ref-size]').forEach((button) => button.addEventListen
   saveForm();
 }));
 $('#vidH3AddReference').addEventListener('click', () => {
-  if (state.vidH3RefSlots >= 15 || !h3ReferenceAccept()) return;
+  if (state.vidH3RefSlots >= (nativeBackend() ? 12 : 15) || !h3ReferenceAccept()) return;
   state.vidH3RefSlots += 1;
   renderH3References();
   saveForm();
@@ -20299,8 +21053,8 @@ $('#vidH3AddReference').addEventListener('click', () => {
     const trim = h3ReferenceTrimState;
     if (!trim?.duration || !trim.drag) return;
     const minimum = Math.min(.5, trim.duration);
-    if (trim.drag.mode === 'start') trim.start = Math.max(0, Math.min(time, trim.end - minimum));
-    else if (trim.drag.mode === 'end') trim.end = Math.min(trim.duration, Math.max(time, trim.start + minimum));
+    if (trim.drag.mode === 'start') trim.start = Math.max(0, nativeBackend() ? trim.end - 15 : 0, Math.min(time, trim.end - minimum));
+    else if (trim.drag.mode === 'end') trim.end = Math.min(trim.duration, nativeBackend() ? trim.start + 15 : Infinity, Math.max(time, trim.start + minimum));
     else {
       const length = trim.end - trim.start;
       const start = Math.max(0, Math.min(trim.duration - length, time - trim.drag.offset));
@@ -20342,7 +21096,7 @@ $('#vidH3AddReference').addEventListener('click', () => {
   video.addEventListener('timeupdate', () => {
     const trim = h3ReferenceTrimState;
     if (!trim?.duration) return;
-    if (!video.paused && video.currentTime >= trim.end - .02) {
+    if (!$('#h3ReferenceTrimThumb').classList.contains('expanded') && !video.paused && (video.currentTime >= trim.end - .02 || video.currentTime < trim.start - .3)) {
       try { video.currentTime = trim.start; } catch { /* allow playback to end */ }
     }
     const playhead = $('#h3ReferenceTrimPlayhead');
@@ -20351,19 +21105,25 @@ $('#vidH3AddReference').addEventListener('click', () => {
   });
   video.addEventListener('play', () => setTrimPlaybackIcon($('#h3ReferenceTrimPlay'), true));
   video.addEventListener('pause', () => setTrimPlaybackIcon($('#h3ReferenceTrimPlay'), false));
+  video.addEventListener('ended', () => setTrimPlaybackIcon($('#h3ReferenceTrimPlay'), false));
+  $('#h3ReferenceTrimExpand').addEventListener('click', () => {
+    toggleInlineVideoPreview($('#h3ReferenceTrimThumb'), video, $('#h3ReferenceTrimExpand'), 'reference video');
+  });
   $('#h3ReferenceTrimPlay').addEventListener('click', () => {
     const trim = h3ReferenceTrimState;
     if (!trim) return;
     if (video.paused) {
       if (video.currentTime < trim.start || video.currentTime >= trim.end) video.currentTime = trim.start;
-      video.play().catch(() => {});
+      video.play().catch((error) => {
+        if (error.name !== 'AbortError') toast(trim.kind === 'audios' ? 'Could not play this audio. Try a WAV or MP3 file.' : 'Could not play this video. Try an H.264 MP4.', true);
+      });
     } else video.pause();
   });
   $('#h3ReferenceTrimReset').addEventListener('click', () => {
     const trim = h3ReferenceTrimState;
     if (!trim) return;
     trim.start = 0;
-    trim.end = trim.duration;
+    trim.end = nativeBackend() ? Math.min(15, trim.duration) : trim.duration;
     layoutH3ReferenceTrim();
     try { video.currentTime = 0; } catch { /* preview can remain in place */ }
   });
@@ -20375,7 +21135,9 @@ $('#vidH3AddReference').addEventListener('click', () => {
       trimStart: trim.start,
       trimEnd: trim.end,
     });
-    commitH3ReferenceEdit(trim.kind, trim.index, next);
+    const index = h3References()[trim.kind].indexOf(trim.asset);
+    if (index < 0) { closeH3ReferenceTrim(); return; }
+    commitH3ReferenceEdit(trim.kind, index, next);
     closeH3ReferenceTrim();
     toast(`Reference trim applied · ${(next.trimEnd - next.trimStart).toFixed(1)}s`);
   });
@@ -20395,17 +21157,21 @@ function renderVidAttach() {
   }
   const has = !!state.vidRef;
   const editAnything = state.vidEngine === 'ltx-edit';
+  const faceIdentity = state.vidEngine === 'ltx_faceid';
   const scail = state.vidEngine === 'scail';
   const wanAnimate2 = state.vidEngine === 'wan-animate2';
-  const canSuggestMotion = !editAnything && !scail && !h3ReferenceModeActive() && has;
-  $('#vidAttachBtn').hidden = editAnything || has || !!state.vidFace;
-  $('#vidAttachThumb').hidden = editAnything || !has;
+  const canSuggestMotion = (!nativeBackend() || NativeAdapter.promptAvailable(lastMeta?.native, 'autoMotion')) && !editAnything && !faceIdentity && !scail && !h3ReferenceModeActive() && has;
+  $('#vidAttachBtn').hidden = editAnything || faceIdentity || has || !!state.vidFace;
+  $('#vidAttachThumb').hidden = editAnything || faceIdentity || !has;
   $('#vidMotionPromptRow').hidden = !canSuggestMotion;
   if (wanAnimate2) $('#vidMotionPromptRow').hidden = true;
   syncVideoAutoMotionUi();
   if (has) {
     $('#vidAttachImg').src = state.vidRef.url;
-    $('#vidAttachDims').textContent = `${state.vidRef.w} × ${state.vidRef.h}`;
+    const sourceDimensions = `${state.vidRef.w} × ${state.vidRef.h}`;
+    const output = scail && nativeBackend() ? NativeAdapter.scailDimensions(state.vidRef.w, state.vidRef.h) : null;
+    $('#vidAttachDims').textContent = output && (output.width !== state.vidRef.w || output.height !== state.vidRef.h)
+      ? `${sourceDimensions} · output ${output.width} × ${output.height}` : sourceDimensions;
   }
   if (typeof updateSwapChip === 'function') updateSwapChip();
   renderH3References();
@@ -20414,8 +21180,8 @@ function renderVidAttach() {
 }
 
 function syncVideoAutoMotionUi() {
-  const armed = state.vidAutoMotionPrompt && !!state.vidRef
-    && !['ltx-edit', 'scail', 'wan-animate2'].includes(state.vidEngine)
+  const armed = (!nativeBackend() || NativeAdapter.promptAvailable(lastMeta?.native, 'autoMotion')) && state.vidAutoMotionPrompt && !!state.vidRef
+    && !['ltx-edit', 'ltx_faceid', 'scail', 'wan-animate2'].includes(state.vidEngine)
     && !h3ReferenceModeActive();
   const toggle = $('#vidAutoMotionToggle');
   const action = $('#vidMotionPromptBtn');
@@ -20436,15 +21202,17 @@ function syncVideoAutoMotionUi() {
 
 /* LTX Face ID: a reference face whose identity drives a text-to-video gen */
 function renderVidFace() {
-  const ltx = state.vidEngine === 'ltx';
+  const nativeFaceId = nativeBackend() && state.vidEngine === 'ltx_faceid';
+  const ltx = state.vidEngine === 'ltx' || nativeFaceId;
   const h3 = state.vidEngine === 'h3';
   const ltxEdit = state.vidEngine === 'ltx-edit';
   const ltxFamily = ltx || state.vidEngine === 'ltx25' || ltxEdit;
   const has = !!state.vidFace;
-  const faceMode = ltx && has;
+  const faceMode = nativeFaceId || ltx && has;
   // Face ID is t2v-based: hide it when a source image (i2v) is attached,
   // and hide the end-frame chip while a face is attached (not supported).
-  $('#vidFaceChip').hidden = !ltx || has || !!state.vidRef;
+  $('#vidFaceChip').hidden = !ltx || has || (!nativeFaceId && !!state.vidRef);
+  const faceDetail = $('#vidFaceChip small'); if (faceDetail) faceDetail.textContent = nativeFaceId ? 'Required face' : 'Optional identity reference';
   $('#vidFaceThumb').hidden = !ltx || !has;
   // The end-frame renderer owns the card/preview swap. Do not re-show the
   // empty input card after swapping while an end frame is already attached.
@@ -20463,18 +21231,28 @@ function renderVidFace() {
   $('#vidFreeField').hidden = h3 || fixedMotion || ltxEdit || faceMode;
   $('#vidAudioChip').hidden = h3;
   $('#vidAudioTrim').hidden = h3 || !state.vidAudio;
+  if (nativeBackend()) {
+    $('#vidFreeField').hidden = true;
+    $('#vidAudioChip').hidden = !['ltx25', 'eros', 'ltx_faceid'].includes(state.vidEngine);
+    $('#vidAudioTrim').hidden = !['ltx25', 'eros', 'ltx_faceid'].includes(state.vidEngine) || !state.vidAudio;
+    $('#vidEndChip').hidden = ['wan', 'scail', 'ltx_faceid'].includes(state.vidEngine) || !!state.vidEnd;
+    $('#vidEndThumb').hidden = ['wan', 'scail', 'ltx_faceid'].includes(state.vidEngine) || !state.vidEnd;
+  }
   renderVideoFpsChoices();
-  // Face ID + audio = frozen-audio lipsync: the joint AV denoise conforms the
-  // face to the locked recording. Make the audio chip say so.
+  // Native Face ID freezes the encoded recording; visible lip-sync quality
+  // still depends on the generated result. Keep that input description factual.
   const audioTitle = $('#vidAudioChip [data-audio-title]');
   const audioDetail = $('#vidAudioChip [data-audio-detail]');
   if (audioTitle && audioDetail) {
     const hasAudio = !!state.vidAudio;
-    if (faceMode) {
+    if (nativeFaceId) {
+      audioTitle.textContent = hasAudio ? 'Recorded audio' : 'Your voice';
+      audioDetail.textContent = hasAudio ? 'Use this recording' : 'Optional recording';
+    } else if (faceMode) {
       audioTitle.textContent = hasAudio ? 'Voice locked · lipsync' : 'Your voice';
       audioDetail.textContent = hasAudio
         ? 'Lips will follow this recording'
-        : 'Optional · lipsync to a recording';
+        : nativeFaceId ? 'Optional recording' : 'Optional · lipsync to a recording';
     } else {
       audioTitle.textContent = hasAudio ? 'Audio added' : 'Audio';
       audioDetail.textContent = hasAudio ? 'Tap to remove or replace' : 'Optional soundtrack';
@@ -20491,13 +21269,19 @@ function renderVidFace() {
 
 function renderVideoFpsChoices() {
   const ltx = state.vidEngine === 'ltx' || state.vidEngine === 'ltx-edit';
-  const baseFps = state.vidEngine === 'ltx25'
+  const baseFps = ['ltx25', 'eros', 'ltx_faceid', 'h3'].includes(state.vidEngine)
     ? 24
     : (ltx ? (state.vidFace ? 24 : 25) : (state.vidEngine === 'scail' ? state.vidScailFps : 16));
   renderScailFpsControls();
+  if (nativeBackend()) $('#vidFpsRow').hidden = !nativeInterpolationAvailable() && !(state.vidSmooth > 1);
   $$('#vidFpsRow .chip').forEach((chip) => {
+    if (chip.dataset.smooth === '3' || chip.dataset.smooth === '4') chip.dataset.smooth = nativeBackend() ? '4' : '3';
     const multiplier = Number(chip.dataset.smooth) || 1;
-    chip.textContent = multiplier === 1 ? `${baseFps} fps` : `${baseFps * multiplier} fps · RIFE`;
+    chip.textContent = multiplier === 1 || nativeBackend() ? `${baseFps * multiplier} fps` : `${baseFps * multiplier} fps · RIFE`;
+    chip.title = multiplier === 1 ? 'Original frame rate' : `Smooth ${multiplier}× · RIFE`;
+    chip.setAttribute('aria-label', `${baseFps * multiplier} fps${multiplier > 1 ? ` · Smooth ${multiplier}× with RIFE` : ' · Original'}`);
+    chip.classList.toggle('active', state.vidSmooth === multiplier);
+    chip.setAttribute('aria-pressed', String(state.vidSmooth === multiplier));
   });
 }
 $('#vidFaceChip').addEventListener('click', () => openFaceSheet());
@@ -20506,7 +21290,10 @@ $('#vidFaceImg').addEventListener('click', () => openFaceSheet());
 $('#vidFaceCrop').addEventListener('click', (event) => {
   event.stopPropagation();
   if (!state.vidFace) return;
+  const request = beginFaceSelectionRequest();
+  if (!request) return;
   openInputImageCrop(state.vidFace, (next) => {
+    if (!request.current()) return;
     releaseAssetObjectUrl(state.vidFace, next);
     state.vidFace = next;
     renderVidAttach();
@@ -20514,6 +21301,7 @@ $('#vidFaceCrop').addEventListener('click', (event) => {
   }, 'Crop Face ID image');
 });
 $('#vidFaceX').addEventListener('click', () => {
+  cancelFaceSelectionRequest();
   releaseAssetObjectUrl(state.vidFace);
   state.vidFace = null;
   renderVidAttach();
@@ -20521,15 +21309,40 @@ $('#vidFaceX').addEventListener('click', () => {
 
 /* ---------------- Face ID library (named, reusable faces) ------------ */
 let faceLibrary = [];
+let faceLibraryProfileId = null;
+let faceSelectionRequest = null;
+let faceSelectionSequence = 0;
+function cancelFaceSelectionRequest() {
+  faceSelectionSequence += 1;
+  faceSelectionRequest?.controller.abort();
+  faceSelectionRequest = null;
+}
+function beginFaceSelectionRequest() {
+  cancelFaceSelectionRequest();
+  const profileId = state.profile?.id;
+  if (!profileId) return null;
+  const controller = new AbortController();
+  const request = { profileId, controller, signal: controller.signal, sequence: faceSelectionSequence };
+  request.current = () => faceSelectionRequest === request && request.sequence === faceSelectionSequence
+    && state.profile?.id === profileId && !controller.signal.aborted;
+  faceSelectionRequest = request;
+  return request;
+}
 async function openFaceSheet() {
+  const request = beginFaceSelectionRequest();
+  if (!request) return;
   $('#faceSheet').classList.add('show');
+  faceLibrary = []; faceLibraryProfileId = null; renderFaceGrid();
   try {
-    const r = await api('/api/faces');
+    const r = await api('/api/faces', { signal: request.signal });
+    if (!request.current()) return;
     faceLibrary = r.faces || [];
-  } catch (e) { toast(e.message, true); }
+    faceLibraryProfileId = request.profileId;
+  } catch (e) { if (!request.current()) return; toast(e.message, true); }
   renderFaceGrid();
 }
 function renderFaceGrid() {
+  const profileId = faceLibraryProfileId;
   const grid = $('#faceGrid');
   grid.innerHTML = '';
   $('#faceEmpty').hidden = !!faceLibrary.length;
@@ -20539,26 +21352,31 @@ function renderFaceGrid() {
     const img = document.createElement('img');
     img.src = '/faces/' + face.file;
     img.alt = face.name;
-    img.addEventListener('click', () => useFace(face));
+    img.addEventListener('click', () => useFace(face, profileId));
     const name = document.createElement('button');
     name.className = 'face-name';
     name.textContent = face.name;
     name.addEventListener('click', async () => {
+      if (state.profile?.id !== profileId) return;
+      const request = beginFaceSelectionRequest();
+      if (!request) return;
       const next = await askText({ title: 'Rename face', confirmLabel: 'Rename', input: { label: 'Face name', value: face.name, maxLength: 40 } });
-      if (!next || next.trim() === face.name) return;
+      if (!request.current() || !next || next.trim() === face.name) return;
       try {
         const r = await api('/api/faces/' + face.id, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'application/json', 'x-mix-profile-id': request.profileId },
+          signal: request.signal,
           body: JSON.stringify({ name: next.trim() }),
         });
+        if (!request.current()) return;
         faceLibrary = r.faces || [];
         if (state.vidFace && state.vidFace.faceId === face.id) {
           state.vidFace.label = next.trim();
           renderVidFace();
         }
         renderFaceGrid();
-      } catch (e) { toast(e.message, true); }
+      } catch (e) { if (request.current()) toast(e.message, true); }
     });
     const del = document.createElement('button');
     del.className = 'face-del';
@@ -20566,50 +21384,71 @@ function renderFaceGrid() {
     del.setAttribute('aria-label', `Delete ${face.name}`);
     del.addEventListener('click', async (e) => {
       e.stopPropagation();
+      if (state.profile?.id !== profileId) return;
+      const request = beginFaceSelectionRequest();
+      if (!request) return;
       if (!await askConfirm({ title: `Delete ${face.name}?`, message: 'This removes the saved Face ID reference.', confirmLabel: 'Delete face', danger: true })) return;
+      if (!request.current()) return;
       try {
-        const r = await api('/api/faces/' + face.id, { method: 'DELETE' });
+        const r = await api('/api/faces/' + face.id, { method: 'DELETE', signal: request.signal, headers: { 'x-mix-profile-id': request.profileId } });
+        if (!request.current()) return;
         faceLibrary = r.faces || [];
         renderFaceGrid();
-      } catch (e2) { toast(e2.message, true); }
+      } catch (e2) { if (request.current()) toast(e2.message, true); }
     });
     card.append(img, name, del);
     grid.appendChild(card);
   });
 }
-async function useFace(face) {
+async function useFace(face, profileId = faceLibraryProfileId) {
+  if (!profileId || state.profile?.id !== profileId) return;
+  const request = beginFaceSelectionRequest();
+  if (!request) return;
   try {
     toast(`Loading ${face.name}…`);
     // Fresh upload from the local library copy — ComfyUI's input dir may
     // have been cleaned since this face was first uploaded.
-    const blob = await (await fetch('/faces/' + face.file)).blob();
+    const response = await fetch('/faces/' + encodeURIComponent(face.file), { signal: request.signal });
+    if (!request.current()) return;
+    if (!response.ok) throw new Error('This face is no longer available in your profile.');
+    const blob = await response.blob();
+    if (!request.current()) return;
     const buf = await blob.arrayBuffer();
+    if (!request.current()) return;
     const res = await api('/api/upload', {
       method: 'POST',
-      headers: { 'x-filename': encodeURIComponent(face.name.replace(/[^\w]+/g, '_') + '.png') },
+      headers: { 'x-filename': encodeURIComponent(face.name.replace(/[^\w]+/g, '_') + '.png'), 'x-mix-profile-id': request.profileId },
+      signal: request.signal,
       body: buf,
     });
+    if (!request.current()) return;
     const nextFace = { name: res.name, url: URL.createObjectURL(blob), label: face.name, faceId: face.id };
     releaseAssetObjectUrl(state.vidFace, nextFace);
     state.vidFace = nextFace;
     $('#faceSheet').classList.remove('show');
     renderVidAttach();
     toast(`${face.name} set as the Face ID reference`);
-  } catch (e) { toast(e.message, true); }
+  } catch (e) { if (request.current() && e.name !== 'AbortError') toast(e.message, true); }
 }
 $('#faceUploadBtn').addEventListener('click', () => {
+  const request = beginFaceSelectionRequest();
+  if (!request) return;
   pickUpload('image/*', async (f) => {
+    if (!request.current()) return;
     const suggested = (f.label || 'Face').replace(/\.[^.]+$/, '').slice(0, 40);
     const chosen = await askText({ title: 'Name this face', confirmLabel: 'Save face', input: { label: 'Face name', value: suggested, maxLength: 40 } });
-    if (chosen == null) return;
+    if (chosen == null || !request.current()) return;
     const name = chosen.trim() || 'Face';
     try {
       const r = await api('/api/faces', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'x-mix-profile-id': request.profileId },
+        signal: request.signal,
         body: JSON.stringify({ name, imageName: f.name }),
       });
+      if (!request.current()) return;
       faceLibrary = r.faces || [];
+      faceLibraryProfileId = request.profileId;
       const saved = faceLibrary.find((x) => x.name === name) || faceLibrary[0];
       const nextFace = { name: f.name, url: f.url, label: name, faceId: saved && saved.id };
       releaseAssetObjectUrl(state.vidFace, nextFace);
@@ -20617,8 +21456,8 @@ $('#faceUploadBtn').addEventListener('click', () => {
       $('#faceSheet').classList.remove('show');
       renderVidAttach();
       toast(`${name} saved to the library and set as reference`);
-    } catch (e) { toast(e.message, true); }
-  });
+    } catch (e) { if (request.current() && e.name !== 'AbortError') toast(e.message, true); }
+  }, undefined, { requestContext: request });
 });
 $('#vidAttachBtn').addEventListener('click', () => pickVidRef());
 $('#vidAttachCrop').addEventListener('click', (event) => {
@@ -20643,6 +21482,8 @@ let motionPromptRequest = null;
 function motionPromptContext(prompt) {
   const requestedSeconds = Number($('#vidDur').value) || 5;
   return {
+    profileId: state.profile?.id || '',
+    providerKey: nativeBackend() ? JSON.stringify(lastMeta?.native?.promptAi || {}) : '',
     imageName: state.vidRef ? state.vidRef.name : '',
     endImageName: state.vidEngine === 'h3' && state.vidEnd ? state.vidEnd.name : '',
     engine: state.vidEngine,
@@ -20654,6 +21495,8 @@ function motionPromptContext(prompt) {
 
 function sameMotionPromptContext(left, right, includeInput = true) {
   return !!left && !!right
+    && left.profileId === right.profileId
+    && left.providerKey === right.providerKey
     && left.imageName === right.imageName
     && left.endImageName === right.endImageName
     && left.engine === right.engine
@@ -20663,6 +21506,7 @@ function sameMotionPromptContext(left, right, includeInput = true) {
 }
 
 async function requestMotionPromptFromFirstFrame(initialPrompt) {
+  if (nativeBackend() && !NativeAdapter.promptAvailable(lastMeta?.native, 'autoMotion')) throw new Error('Configure Prompt AI in Preferences to create a motion prompt.');
   const context = motionPromptContext(initialPrompt);
   if (preparedMotionPromptCache
     && sameMotionPromptContext(preparedMotionPromptCache, context, false)
@@ -20686,6 +21530,7 @@ async function requestMotionPromptFromFirstFrame(initialPrompt) {
       h3LongContext: context.h3LongContext,
     }),
   }).then((res) => {
+    if (!sameMotionPromptContext(context, motionPromptContext(initialPrompt), false)) throw new Error('The profile, source, or prompt provider changed. Try again.');
     if (!res.prompt) throw new Error('Vision model returned no usable motion prompt');
     preparedMotionPromptCache = Object.assign({}, context, { output: String(res.prompt).trim() });
     return preparedMotionPromptCache.output;
@@ -20732,6 +21577,7 @@ async function createMotionPromptFromFirstFrame() {
 }
 $('#vidMotionPromptBtn').addEventListener('click', () => createMotionPromptFromFirstFrame());
 $('#vidAutoMotionToggle').addEventListener('click', () => {
+  if (nativeBackend() && !NativeAdapter.promptAvailable(lastMeta?.native, 'autoMotion')) return;
   state.vidAutoMotionPrompt = !state.vidAutoMotionPrompt;
   renderVidAttach();
   saveForm();
@@ -20751,51 +21597,102 @@ function setVideoFirstFrame(asset, { matchH3Source = !!asset } = {}) {
   if (asset && matchH3Source) state.vidH3MatchSource = true;
 }
 const videoDurationRange = $('#vidDur');
-function scheduleVideoDurationFineHold(event) {
-  clearVideoDurationHold();
-  videoDurationInteraction.startX = event.clientX;
-  videoDurationInteraction.startY = event.clientY;
-  videoDurationInteraction.holdTimer = setTimeout(enterFineVideoDuration, 420);
-}
 videoDurationRange.addEventListener('pointerdown', (event) => {
-  if (event.pointerType === 'mouse' && event.button !== 0) return;
+  if ((event.pointerType === 'mouse' && event.button !== 0)
+    || event.isPrimary === false || videoDurationInteraction.pointerId !== null) return;
+  event.preventDefault();
   clearVideoDurationSnapTransition();
+  clearVideoDurationScaleTransition();
   exitFineVideoDuration({ immediate: true });
-  videoDurationInteraction.pointerId = event.pointerId;
-  scheduleVideoDurationFineHold(event);
+  const drag = videoDurationInteraction;
+  drag.pointerId = event.pointerId;
+  drag.startX = drag.lastX = event.clientX;
+  drag.startY = event.clientY;
+  drag.initialValue = Number(videoDurationRange.value);
+  drag.usedFine = drag.moved = false;
+  videoDurationRange.focus({ preventScroll: true });
+  videoDurationRange.setPointerCapture(event.pointerId);
+  const rect = videoDurationRange.getBoundingClientRect();
+  const width = Math.max(1, rect.width - 18);
+  const min = Number(videoDurationRange.min), max = Number(videoDurationRange.max);
+  const thumbX = rect.left + 9 + (max > min ? (drag.initialValue - min) / (max - min) * width : 0);
+  // Touching the thumb must preserve a manually entered fractional value.
+  if (Math.abs(event.clientX - thumbX) > 20) {
+    const fraction = Math.max(0, Math.min(1, (event.clientX - rect.left - 9) / width));
+    videoDurationRange.value = String(Math.max(min, Math.min(max, Math.round(min + fraction * (max - min)))));
+    drag.moved = true;
+  }
+  drag.rawValue = Number(videoDurationRange.value);
+  $('#vidDurationSlider').classList.add('dragging');
+  updateVideoDurationFromControl();
 });
 videoDurationRange.addEventListener('pointermove', (event) => {
-  if (event.pointerId !== videoDurationInteraction.pointerId || videoDurationInteraction.fine) return;
-  const distance = Math.hypot(
-    event.clientX - videoDurationInteraction.startX,
-    event.clientY - videoDurationInteraction.startY,
-  );
-  if (distance > 8) {
-    clearVideoDurationZoomTransition();
-    scheduleVideoDurationFineHold(event);
+  const drag = videoDurationInteraction;
+  if (event.pointerId !== drag.pointerId) return;
+  event.preventDefault();
+  const lift = drag.startY - event.clientY;
+  // Hysteresis prevents flicker around the transition. Vertical movement alone
+  // never changes the duration, and returning to the track restores full scale.
+  if (!drag.fine && lift >= 36) {
+    enterFineVideoDuration();
+    drag.rawValue = Number(videoDurationRange.value);
+  } else if (drag.fine && lift <= 16) {
+    exitFineVideoDuration({ immediate: true });
+    drag.rawValue = Number(videoDurationRange.value);
+  }
+  const dx = event.clientX - drag.lastX;
+  drag.lastX = event.clientX;
+  if (dx) {
+    const min = Number(videoDurationRange.min), max = Number(videoDurationRange.max);
+    const width = Math.max(1, videoDurationRange.getBoundingClientRect().width - 18);
+    drag.rawValue = Math.max(min, Math.min(max, drag.rawValue + dx * (max - min) / width));
+    videoDurationRange.value = String(Math.round(drag.rawValue * 10) / 10);
+    drag.moved = true;
+    updateVideoDurationFromControl();
   }
 });
 function finishVideoDurationPointer(event) {
-  if (event.pointerId !== videoDurationInteraction.pointerId) return;
-  clearVideoDurationHold();
+  const drag = videoDurationInteraction;
+  if (event.pointerId !== drag.pointerId) return;
+  const cancelled = event.type === 'pointercancel' || event.type === 'lostpointercapture';
+  const pointerId = drag.pointerId;
+  drag.pointerId = null;
+  $('#vidDurationSlider').classList.remove('dragging');
   clearVideoDurationZoomTransition();
-  videoDurationInteraction.pointerId = null;
-  if (videoDurationInteraction.fine) exitFineVideoDuration();
-  else animateVideoDurationSnap();
+  exitFineVideoDuration({ immediate: true });
+  if (cancelled) {
+    videoDurationRange.value = String(drag.initialValue);
+    updateVideoDurationFromControl();
+  } else if (drag.moved && !drag.usedFine) animateVideoDurationSnap();
+  if (videoDurationRange.hasPointerCapture(pointerId)) videoDurationRange.releasePointerCapture(pointerId);
+  if (!cancelled) saveForm();
 }
 videoDurationRange.addEventListener('pointerup', finishVideoDurationPointer);
 videoDurationRange.addEventListener('pointercancel', finishVideoDurationPointer);
+videoDurationRange.addEventListener('lostpointercapture', finishVideoDurationPointer);
 videoDurationRange.addEventListener('input', () => {
   updateVideoDurationFromControl();
 });
 videoDurationRange.addEventListener('keydown', (event) => {
-  if (videoDurationInteraction.fine || !['ArrowLeft', 'ArrowDown', 'ArrowRight', 'ArrowUp'].includes(event.key)) return;
+  if (videoDurationInteraction.pointerId !== null) {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      finishVideoDurationPointer({ pointerId: videoDurationInteraction.pointerId, type: 'pointercancel' });
+    }
+    return;
+  }
+  if (!['ArrowLeft', 'ArrowDown', 'ArrowRight', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
   event.preventDefault();
   const direction = event.key === 'ArrowLeft' || event.key === 'ArrowDown' ? -1 : 1;
   const min = Number(videoDurationRange.dataset.fullMin) || 1;
   const max = Number(videoDurationRange.dataset.fullMax) || videoDurationMax(state.vidEngine);
-  videoDurationRange.value = String(Math.max(min, Math.min(max, Math.round(Number(videoDurationRange.value)) + direction)));
+  const scail = state.vidEngine === 'scail' && nativeBackend();
+  const step = scail ? 4 / (state.vidScailFps === 24 ? 24 : 16) : event.shiftKey ? 0.1 : 1;
+  const value = event.key === 'Home' ? min : event.key === 'End' ? max : Number(videoDurationRange.value) + direction * step;
+  videoDurationRange.value = scail ? String(Math.max(min, Math.min(max, value)))
+    : String(Number(Math.max(min, Math.min(max, value)).toFixed(1)));
   updateVideoDurationFromControl();
+  saveForm();
 });
 function syncManualVideoDuration() {
   const manual = $('#vidDurManual');
@@ -20918,7 +21815,9 @@ function driveLayout() {
   $('#driveTrimLabel').textContent = `${fmtT(d.trimStart)} – ${fmtT(d.trimEnd)} · ${len.toFixed(1)}s of ${d.dur.toFixed(1)}s`;
   if (state.vidEngine === 'scail') {
     const durEl = $('#vidDur');
-    durEl.value = Math.max(1, Math.min(Number(durEl.max) || 10, Math.round(len)));
+    durEl.value = nativeBackend()
+      ? Math.min(NativeAdapter.scailDuration(len, state.vidScailFps, true), NativeAdapter.scailDuration(Number(durEl.value) || 5, state.vidScailFps))
+      : Math.max(1, Math.min(Number(durEl.max) || 10, Math.round(len)));
     durEl.dispatchEvent(new Event('input', { bubbles: true }));
   }
 }
@@ -21498,6 +22397,7 @@ wireEngineRow('animEngineRow', (engine) => {
   $('#animExtras').hidden = wan;
   $('#animAudioChip').hidden = h3;
   $('#animEnhance').hidden = h3;
+  applyNativeAnimateControls();
   syncAnimateDurationLimit();
 });
 wireEngineRow('editEngineRow', (engine) => {
@@ -21525,6 +22425,7 @@ $('#editComposite').addEventListener('click', () => {
   saveForm();
 });
 $('#generateBtn').addEventListener('click', async () => {
+  applyNativeControls();
   if (state.view === 'create' && state.createMode === 'splat') { await generateSplat(); return; }
   if (currentGenerationSetupAction()) {
     await ensureGenerationSetup();
@@ -21543,7 +22444,7 @@ $('#generateBtn').addEventListener('click', async () => {
   // words can resemble a SCAIL motion-transfer request, but an advisory hint
   // must not replace the user's Generate action with an animated tutorial.
   // The visible "Show me" action remains available for deliberate guidance.
-  if (promptIntent && state.view !== 'video' && offerPromptIntentGuide(promptIntent)) return;
+  if (!nativeBackend() && promptIntent && state.view !== 'video' && offerPromptIntentGuide(promptIntent)) return;
   if (contextualGuide?.id === 'first-image-generate' && prompt === FIRST_IMAGE_TUTORIAL_PROMPT) {
     firstImageTutorialPhase = 'submitting';
   }
@@ -21551,10 +22452,10 @@ $('#generateBtn').addEventListener('click', async () => {
   const hasRegionPrompts = state.view === 'create' && activeRegionsForRequest().some((r) => r.description);
   const qwenAngleExports = supportsCurrentEditAngles() && !state.editSequential && !hasEditMask()
     ? selectedQwenAngleViews() : [];
-  const autoMotionPrompt = state.view === 'video'
+  const autoMotionPrompt = (!nativeBackend() || NativeAdapter.promptAvailable(lastMeta?.native, 'autoMotion')) && state.view === 'video'
     && state.vidAutoMotionPrompt
     && !!state.vidRef
-    && !['ltx-edit', 'scail', 'wan-animate2'].includes(state.vidEngine)
+    && !['ltx-edit', 'ltx_faceid', 'scail', 'wan-animate2'].includes(state.vidEngine)
     && !h3ReferenceModeActive();
   const promptOptional = (state.view === 'video'
     && (state.vidEngine === 'scail' || autoMotionPrompt || state.vidEngine === 'wan-animate2')) || outpaintActive;
@@ -21562,6 +22463,7 @@ $('#generateBtn').addEventListener('click', async () => {
   if (qwenAngleExports.length && !state.refs[0]) return toast('Camera variations need a source image in reference slot 1', true);
   if (outpaintActive && !state.refs[0]) return toast('Expand needs a source image in reference slot 1', true);
   if (outpaintActive && !editOutpaintGeometry().valid) return toast('Reduce Source on canvas below 100%, or choose a different Resolution ratio', true);
+  if (outpaintActive && nativeOutpaintLimit()) return toast(nativeOutpaintLimit(), true);
 
   if (state.view === 'video') {
     const capability = videoEngineCapability(state.vidEngine);
@@ -21576,12 +22478,28 @@ $('#generateBtn').addEventListener('click', async () => {
     if (h3Reference && !h3ReferenceCount) {
       return toast('MiniMax H3 Reference mode needs at least one image, video, or audio reference', true);
     }
+    if (nativeBackend() && h3Reference) {
+      if (h3ReferenceCount > 12) return toast('H3 supports up to 12 reference inputs. Remove an input to continue.', true);
+      for (const kind of ['videos', 'audios']) {
+        if (h3GenerationReferences[kind].length > 3) return toast(`H3 supports up to three reference ${kind}.`, true);
+        for (let index = 0; index < h3GenerationReferences[kind].length; index += 1) {
+          const asset = h3GenerationReferences[kind][index];
+          try { await prepareH3ReferenceAsset(asset); } catch (error) { return toast(error.message, true); }
+          const length = (Number(asset.trimEnd) || Number(asset.dur)) - (Number(asset.trimStart) || 0);
+          if (!(length > 0 && length <= 15)) {
+            toast('Choose a reference section up to 15 seconds long.', true);
+            await openH3ReferenceTrim(kind, index); return;
+          }
+        }
+      }
+    }
     if (state.vidEngine === 'h3' && state.vidH3Mode === 'replace' && h3ReplaceAvailable()) {
       if (!state.vidH3ReplaceTarget.trim()) return toast('Describe the original target you want to replace', true);
       if (!state.vidH3ReplaceVideo) return toast('Replace mode needs the master video', true);
       if (!state.vidH3ReplaceImage) return toast('Replace mode needs the replacement image', true);
     }
-    if (!ltxEdit && !['ltx', 'ltx25', 'h3'].includes(state.vidEngine) && !state.vidRef) {
+    if (state.vidEngine === 'ltx_faceid' && !state.vidFace?.name) return toast('Add a reference face for Face ID', true);
+    if (!ltxEdit && !['ltx', 'ltx25', 'ltx_faceid', 'h3'].includes(state.vidEngine) && !state.vidRef && !(nativeBackend() && state.vidEngine === 'wan')) {
       const lbl = { wan: 'Wan 2.2', 'wan-animate2': 'Wan Animate 2', eros: '10Eros DMD', scail: 'SCAIL 2' }[state.vidEngine];
       return toast(`${lbl} needs a source image — add one, or switch to LTX 2.3 or LTX 2.5 for text-to-video`, true);
     }
@@ -21596,13 +22514,15 @@ $('#generateBtn').addEventListener('click', async () => {
     }
     if (!(await ensureGenerationSetup())) return;
     let vidAudioName;
-    if (state.vidAudio && (state.vidEngine === 'ltx' || state.vidEngine === 'ltx25' || state.vidEngine === 'eros')) {
+    if (state.vidAudio && (state.vidEngine === 'ltx' || state.vidEngine === 'ltx25' || state.vidEngine === 'ltx_faceid' || state.vidEngine === 'eros')) {
       try { vidAudioName = await ensureAudioUploaded(state.vidAudio); }
       catch (e) { return toast('Audio upload failed: ' + e.message, true); }
     }
     const seedRaw = $('#seedInput').value.trim();
     const baseSeed = seedRaw === '' ? undefined : Number(seedRaw);
     const batch = Math.max(1, Math.min(8, Number($('#batchInput').value) || 1));
+    const scailSize = nativeBackend() && state.vidEngine === 'scail'
+      ? NativeAdapter.scailDimensions(state.vidRef?.w || state.width, state.vidRef?.h || state.height) : null;
     const body = {
       prompt,
       promptTemplate: promptTemplateBeforeAutoMotion || undefined,
@@ -21623,10 +22543,11 @@ $('#generateBtn').addEventListener('click', async () => {
           ? Number($('#vidDur').value) || 30
           : h3EffectiveDurationSeconds(Number($('#vidDur').value) || 5))
         : Number($('#vidDur').value) || 5,
-      enhance: ltxEdit ? false : state.enhance,
+      enhance: ltxEdit ? false : state.enhance && (!nativeBackend() || NativeAdapter.enhanceAvailable(state, lastMeta?.native)),
       fourK: state.vidEngine === 'wan-animate2' ? false : $('#vid4k').classList.contains('active'),
       fast: !videoQualityActive(),
-      motionFreedom: Number($('#vidFree').value),
+      videoFinishing: videoFinishingRequestValue(),
+      motionFreedom: state.vidEngine === 'ltx_faceid' ? 0 : Number($('#vidFree').value),
       sigmaPreset: state.vidSigma,
       smooth: state.vidEngine === 'wan-animate2' ? 1 : state.vidSmooth,
       scailMode: state.vidEngine === 'scail' ? state.vidScailMode : undefined,
@@ -21636,7 +22557,7 @@ $('#generateBtn').addEventListener('click', async () => {
       scailChunkOverlap: state.vidEngine === 'scail' ? state.vidScailChunkOverlap : undefined,
       wanAnimate2IdentityStrength: state.vidEngine === 'wan-animate2' ? state.vidWanAnimate2IdentityStrength : undefined,
       wanAnimate2MotionStrength: state.vidEngine === 'wan-animate2' ? state.vidWanAnimate2MotionStrength : undefined,
-      sourceItemId: !h3Reference && state.vidRef ? state.vidRef.srcItemId : undefined,
+      sourceItemId: state.vidEngine !== 'ltx_faceid' && !h3Reference && state.vidRef ? state.vidRef.srcItemId : undefined,
       loras: state.videoLoras,
       h3Mode: state.vidEngine === 'h3'
         ? (state.vidH3Mode === 'replace' && !h3ReplaceAvailable() ? 'frames' : state.vidH3Mode)
@@ -21667,7 +22588,7 @@ $('#generateBtn').addEventListener('click', async () => {
           h: Math.max(0, Math.round(Number(asset.h) || 0)),
           dur: Math.max(0, Number(asset.dur) || 0),
           trimStart: Math.max(0, Number(asset.trimStart) || 0),
-          trimEnd: Math.max(0, Number(asset.trimEnd) || 0),
+          trimEnd: Math.max(0, Number(asset.trimEnd) || Number(asset.dur) || 0),
         })),
       ])) : undefined,
       cameraMotions: cameraMotionsForEngine(),
@@ -21677,26 +22598,27 @@ $('#generateBtn').addEventListener('click', async () => {
       cameraGuideSourceDuration: cameraMotionReferenceActive() && state.videoCameraGuide
         ? Math.max(0, Number(state.videoCameraGuide.dur) || 0) : undefined,
       audioName: vidAudioName,
-      faceImageName: state.vidEngine === 'ltx' && state.vidFace && !state.vidRef ? state.vidFace.name : undefined,
+      faceImageName: (state.vidEngine === 'ltx_faceid' || state.vidEngine === 'ltx' && !state.vidRef) && state.vidFace ? state.vidFace.name : undefined,
       driveVideoName: (['scail', 'wan-animate2'].includes(state.vidEngine) || ltxEdit) && state.vidDrive ? state.vidDrive.name : undefined,
       driveHasAudio: state.vidEngine === 'scail' && state.vidDrive ? state.vidDrive.hasAudio === true : undefined,
       driveStartSeconds: (state.vidEngine === 'scail' || ltxEdit) && state.vidDrive ? state.vidDrive.trimStart || 0 : undefined,
       driveDurSeconds: (['scail', 'wan-animate2'].includes(state.vidEngine) || ltxEdit) && state.vidDrive && state.vidDrive.dur
         ? Math.max(0.5, (state.vidDrive.trimEnd || state.vidDrive.dur) - (state.vidDrive.trimStart || 0)) : undefined,
-      endImageName: state.vidEnd && !h3Reference ? state.vidEnd.name : undefined,
-      imageName: state.vidRef && !h3Reference ? state.vidRef.name : undefined,
-      width: state.vidEngine === 'h3'
+      endImageName: state.vidEnd && !h3Reference && !(nativeBackend() && ['wan', 'scail', 'ltx_faceid'].includes(state.vidEngine)) ? state.vidEnd.name : undefined,
+      imageName: state.vidEngine !== 'ltx_faceid' && state.vidRef && !h3Reference ? state.vidRef.name : undefined,
+      width: scailSize ? scailSize.width : state.vidEngine === 'h3' || (nativeBackend() && ['ltx25', 'eros', 'ltx_faceid'].includes(state.vidEngine))
         ? state.width
         : ltxEdit && state.vidDrive
         ? (state.vidDrive.w || state.width)
         : (!h3Reference && state.vidRef ? state.vidRef.w : state.width),
-      height: state.vidEngine === 'h3'
+      height: scailSize ? scailSize.height : state.vidEngine === 'h3' || (nativeBackend() && ['ltx25', 'eros', 'ltx_faceid'].includes(state.vidEngine))
         ? state.height
         : ltxEdit && state.vidDrive
         ? (state.vidDrive.h || state.height)
         : (!h3Reference && state.vidRef ? state.vidRef.h : state.height),
       seed: baseSeed,
     };
+    if (!(await ensureVideoFinishing(state.vidEngine === 'h3' ? { ...body, ...h3CurrentDimensions() } : body))) return;
     if (state.vidEngine === 'wan-animate2') {
       body.enhance = false;
       body.driveHasAudio = state.vidDrive?.hasAudio === true;
@@ -21779,7 +22701,8 @@ $('#generateBtn').addEventListener('click', async () => {
   const createImageGuide = mode === 't2i' && state.createMode === 'image' && state.imageEngine !== 'qwen21' && state.createGuideActive
     ? state.createRef : null;
   const createImageGuideName = createImageGuide ? createGuideInput(createImageGuide).name : undefined;
-  const krea2Raw = mode === 't2i' && state.createMode === 'image' && state.imageEngine !== 'qwen21' && state.krea2Turbo === false;
+  const krea2Raw = mode === 't2i' && state.createMode === 'image' && state.imageEngine !== 'qwen21' && state.krea2Turbo === false
+    || (nativeBackend() && mode === 'edit' && state.editEngine === 'krea2' && state.krea2Turbo === false);
   const seedRaw = $('#seedInput').value.trim();
   const nativePreserve = mode === 'edit'
     && !$('#editComposite').hidden
@@ -21794,24 +22717,14 @@ $('#generateBtn').addEventListener('click', async () => {
   }
   const preserveMask = outpaintActive && !!maskImageName;
   const localizedEdit = !outpaintActive && !!maskImageName;
-  const upscaleFinish = mode === 'edit' ? {
-    enabled: state.editUpscaleEnabled,
-    resolution: state.editUpscaleResolution,
-    profile: state.editUpscaleProfile,
-    noise: state.editUpscaleNoise,
-  } : {
-    enabled: state.createUpscaleEnabled,
-    resolution: state.createUpscaleResolution,
-    profile: state.createUpscaleProfile,
-    noise: state.createUpscaleNoise,
-  };
+  const upscaleFinish = upscaleFinishSettings();
   const body = {
     mode,
     imageEngine: mode === 't2i' && state.createMode === 'image' ? state.imageEngine : 'krea2',
     editEngine: mode === 'edit' ? state.editEngine : undefined,
     qwenQuality: mode === 'edit' && state.editEngine === 'qwen' ? state.qwenQuality : undefined,
     krea2RefBoost: mode === 'edit'
-      && (state.editEngine === 'krea2ref' || (state.editEngine === 'krea2' && outpaintActive))
+      && (state.editEngine === 'krea2ref' || (!nativeBackend() && state.editEngine === 'krea2' && outpaintActive))
       ? state.krea2RefBoost : undefined,
     krea2Turbo: !krea2Raw,
     krea2RawTurboLora: krea2Raw ? state.krea2RawTurboLora : undefined,
@@ -21830,16 +22743,11 @@ $('#generateBtn').addEventListener('click', async () => {
     editOutpaintSourceWidth: outpaintActive && state.refs[0] ? state.refs[0].w : undefined,
     editOutpaintSourceHeight: outpaintActive && state.refs[0] ? state.refs[0].h : undefined,
     editSequence: sequenceSteps.length ? { prompts: sequenceSteps } : undefined,
-    enhance: state.enhance && mode === 't2i',
+    enhance: state.enhance && (nativeBackend() ? NativeAdapter.enhanceAvailable(state, lastMeta?.native) : mode === 't2i'),
     width: mode === 'edit' && state.editAspectOverride && !localizedEdit ? state.editWidth : state.width,
     height: mode === 'edit' && state.editAspectOverride && !localizedEdit ? state.editHeight : state.height,
     editAspectOverride: mode === 'edit' && state.editAspectOverride && !localizedEdit,
-    postUpscale: upscaleFinish.enabled ? {
-      enabled: true,
-      resolution: upscaleFinish.resolution,
-      profile: upscaleFinish.profile,
-      noise: upscaleFinish.noise,
-    } : undefined,
+    postUpscale: imageFinishRequest(upscaleFinish),
     steps: usingQwen21() ? state.qwen21Steps : Number($('#stepsInput').value) || (mode === 't2i' && state.krea2Turbo ? 8 : 12),
     cfg: usingQwen21() ? state.qwen21Cfg : Number($('#cfgInput').value) || 1,
     batch: sequenceSteps.length ? 1 : (strengthHuntCount ? 1 : (Number($('#batchInput').value) || 1)),
@@ -21869,15 +22777,17 @@ $('#generateBtn').addEventListener('click', async () => {
     strengthHuntConfirmed: strengthHuntCount || undefined,
   };
   if (strengthHuntCount) body.postUpscale = undefined;
+  if (!(await ensureImageFinishSetup(body.postUpscale))) return;
   try {
     const angleGroupId = qwenAngleExports.length > 1 ? createAngleGroupId() : null;
     const requests = qwenAngleExports.length
       ? qwenAngleExports.map((angle, index) => Object.assign({}, body, {
         qwenAngle: angle,
         angleGroupId,
+        ...(nativeBackend() ? { batch: 1 } : {}),
         seed: seedRaw === '' ? undefined : Number(seedRaw) + index,
       }))
-      : [body];
+      : (nativeBackend() ? NativeAdapter.imageRequests(body) : [body]);
     setGenerating(true, sequenceSteps.length
       ? `Sequential edit 1 of ${sequenceSteps.length}…`
       : (strengthHuntCount ? `Queueing ${strengthHuntCount}-image Strength Hunt…`
@@ -21937,7 +22847,10 @@ $('#generateBtn').addEventListener('click', async () => {
     $('#genLbl').textContent = genLabel();
     queueRefreshSoon();
     if (strengthHuntCount) toast(`Strength Hunt queued as one ${strengthHuntCount}-image job`);
-    else if (jobIds.length > 1) toast(`${jobIds.length} camera variations queued`);
+    else if (jobIds.length > 1) {
+      if (nativeBackend()) toast(`${jobIds.length} images queued`);
+      else toast(`${jobIds.length} camera variations queued`);
+    }
     if (generationAdjustments.size) toast(`Low VRAM mode: ${[...generationAdjustments].join(' · ')}`);
   } catch (e) {
     setGenerating(false);
@@ -21986,16 +22899,39 @@ let queueRefreshAt = 0;
 let queueDrag = null;
 let queueView = 'jobs';
 let queueDownloadsWereActive = false;
+let queueRefreshPending = null;
+
+function queueHardwareVisible() {
+  return !document.hidden && !!$('#queueSheet')?.classList.contains('show');
+}
 
 async function refreshQueue() {
-  const q = await api('/api/queue');
+  if (queueRefreshPending) return queueRefreshPending;
+  const profileId = state.profile?.id;
+  queueRefreshPending = (async () => {
+  const q = await api(queueHardwareVisible() ? '/api/queue?hardware=1' : '/api/queue');
+  if (state.profile?.id !== profileId) return q;
   reconcileGenerationState(q);
+  await reconcileAlphaSaveRequests(q);
+  if (state.profile?.id !== profileId) return q;
+  nativeTimingTicker.prune();
+  if (nativeBackend()) for (const job of [...(q.running || []), ...(q.finalizing || [])]) {
+    if (!nativeTimingTicker.has(job.jobId)) {
+      const stage = String(job.progress?.stage || '').replace(/[-_]/g, ' ');
+      rememberNativeTiming({ ...job, isSampling: false, text: stage ? stage.charAt(0).toUpperCase() + stage.slice(1) + '…' : 'Generation in progress…' }, 'status');
+    } else nativeTimingTicker.record(job);
+  }
   const total = (q.preparing || []).length + (q.running || []).length + (q.pending || []).length
     + (q.upcoming || []).length + (q.finalizing || []).length + (q.downloads || []).length;
   $('#queueCount').hidden = total === 0;
   $('#queueCount').textContent = String(total);
   if ($('#queueSheet').classList.contains('show')) renderQueue(q);
   return q;
+  })().catch((error) => {
+    if (queueHardwareVisible()) window.MixQueueHardware?.render($('#queueHardware'), null);
+    throw error;
+  }).finally(() => { queueRefreshPending = null; });
+  return queueRefreshPending;
 }
 function queueRefreshSoon(force = false) {
   const now = Date.now();
@@ -22403,6 +23339,7 @@ function renderQueueDownloads(downloads) {
 
 function renderQueue(q) {
   syncQueueTabs(q);
+  window.MixQueueHardware?.render($('#queueHardware'), q.hardware);
   renderQueueDownloads(q.downloads || []);
   renderQueueHealth(q.health);
   if (queueDrag) return;
@@ -22440,12 +23377,14 @@ function renderQueue(q) {
     st.dataset.jobId = j.jobId;
     const pct = state.queueProgress[j.jobId];
     const elapsed = j.elapsedMs != null ? formatDuration(j.elapsedMs) : '';
-    st.textContent = j.preparing ? 'Enhancing' : (j.finalizing ? 'Finalizing'
+    st.textContent = j.preparing ? (j.nativePrompt ? 'Prompt AI' : 'Enhancing') : (j.finalizing ? 'Finalizing'
       : (j.upcoming ? (j.waitingForReview ? 'Review' : 'Upcoming')
         : (j.run ? (pct != null ? pct + '%' : 'Running') : 'Queued')));
     const lb = document.createElement('span');
     lb.className = 'q-label';
-    lb.textContent = elapsed ? `${j.label} - ${elapsed}` : j.label;
+    if (nativeBackend()) { lb.dataset.nativeTimingJob = j.jobId; lb.dataset.nativeTimingLabel = j.label; }
+    const timing = nativeBackend() ? nativeTimingText(j) : elapsed;
+    lb.textContent = timing ? `${j.label} - ${timing}` : j.label;
     if (j.itemId) {
       row.classList.add('q-click');
       row.title = 'Open in Library';
@@ -22460,14 +23399,14 @@ function renderQueue(q) {
     x.textContent = '✕';
     x.type = 'button';
     x.setAttribute('aria-label', j.waitingForReview ? 'Remove Smart review items' : (j.run ? 'Stop job' : 'Remove queued job'));
-    x.hidden = !!j.preparing || !!j.finalizing || j.cancellable === false || j.owned !== true;
+    x.hidden = (j.preparing && !(j.nativePrompt === true && j.cancellable === true)) || !!j.finalizing || j.cancellable === false || j.owned !== true;
     x.addEventListener('click', async (e) => {
       e.stopPropagation();
       if (!await askConfirm({
         title: j.waitingForReview ? 'Remove this Smart production?' : (j.run ? 'Stop this job?' : 'Remove queued job?'),
         message: j.waitingForReview
           ? 'All clips from this production that are waiting for review will be removed. Completed gallery media will not be deleted.'
-          : (j.run ? 'The current generation will be interrupted.' : 'This generation will not run.'),
+          : (j.nativePrompt ? 'This prompt assistance request will be stopped.' : (j.run ? 'The current generation will be interrupted.' : 'This generation will not run.')),
         confirmLabel: j.waitingForReview ? 'Remove reviews' : (j.run ? 'Stop job' : 'Remove job'),
         danger: true,
       })) return;
@@ -22519,15 +23458,27 @@ function renderQueue(q) {
   }
 }
 let queuePoll = null;
+function syncQueuePolling() {
+  if (!queueHardwareVisible()) {
+    clearInterval(queuePoll);
+    queuePoll = null;
+    return;
+  }
+  if (queuePoll !== null) return;
+  refreshQueue().catch(() => { /* keep the last known jobs when offline */ });
+  queuePoll = setInterval(() => {
+    if (!queueHardwareVisible()) { syncQueuePolling(); return; }
+    refreshQueue().catch(() => { /* hardware render shows unavailable */ });
+  }, 3000);
+}
 $('#queueBtn').addEventListener('click', async () => {
   $('#queueSheet').classList.add('show');
-  try { renderQueue(await refreshQueue()); } catch { /* noop */ }
-  clearInterval(queuePoll);
-  queuePoll = setInterval(() => {
-    if (!$('#queueSheet').classList.contains('show')) { clearInterval(queuePoll); return; }
-    refreshQueue().catch(() => { /* noop */ });
-  }, 3000);
+  window.MixQueueHardware?.render($('#queueHardware'), null);
+  syncQueuePolling();
 });
+new MutationObserver(syncQueuePolling).observe($('#queueSheet'), { attributes: true, attributeFilter: ['class'] });
+document.addEventListener('visibilitychange', syncQueuePolling);
+window.addEventListener('pagehide', () => { clearInterval(queuePoll); queuePoll = null; });
 
 $$('[data-queue-view]').forEach((button) => button.addEventListener('click', () => setQueueView(button.dataset.queueView)));
 
@@ -22600,42 +23551,53 @@ function generationPhaseText(d) {
 }
 
 function renderGenerationProgress(d) {
+  rememberNativeTiming(d, 'progress');
+  if (nativeBackend() && d.isSampling === false && d.progressUnit !== 'frames') {
+    delete state.queueProgress[d.jobId];
+    renderGenerationStatus(d);
+    return;
+  }
   const localPct = Number.isFinite(Number(d.localPercent))
     ? Number(d.localPercent)
     : (d.max ? Math.round((d.value / d.max) * 100) : 0);
   const pct = Number.isFinite(Number(d.overallPercent)) ? Number(d.overallPercent) : localPct;
-  const remainingMs = progressEta.update({
+  const remainingMs = nativeBackend() ? null : progressEta.update({
     jobId: d.jobId,
     value: d.value,
     max: d.max,
     nodeId: d.nodeId,
   });
-  const etaText = remainingMs == null ? '' : ProgressEta.formatEtaRemaining(remainingMs);
+  const etaText = nativeBackend() ? nativeTimingText(d)
+    : remainingMs == null ? '' : ProgressEta.formatEtaRemaining(remainingMs);
   const phaseText = generationPhaseText(d);
+  const frameProgress = nativeBackend() && d.progressUnit === 'frames' ? `${d.value}/${d.max} frames` : '';
   state.queueProgress[d.jobId] = pct;
   const st = document.querySelector(`.q-state[data-job-id="${d.jobId}"]`);
   if (st) {
-    st.textContent = pct + '%';
+    st.textContent = frameProgress || pct + '%';
     st.title = phaseText ? `${phaseText} · ${localPct}% through this pass` : '';
   }
   if (!state.activeJobs.has(d.jobId) && !isUpscaleJob(d.jobId)) return;
   $('#genFill').style.width = pct + '%';
+  if (nativeBackend() && d.text) $('#liveStatusText').textContent = d.text;
+  else if (frameProgress) $('#liveStatusText').textContent = 'Restoring video…';
   if (phaseText) $('#liveStatusText').innerHTML = `<span class="spin"></span> ${phaseText}`;
   $('#livePct').textContent = phaseText
     ? `${pct}% overall · ${localPct}% pass${etaText ? ` · ${etaText}` : ''}`
-    : `${pct}%${etaText ? ` · ${etaText}` : ''}`;
-  $('#livePct').title = etaText ? `Estimated completion ${etaText}` : '';
+    : `${frameProgress || pct + '%'}${etaText ? ` · ${etaText}` : ''}`;
+  $('#livePct').title = etaText ? (nativeBackend() ? etaText : `Estimated completion ${etaText}`) : '';
   $('#desktopStageProgress').hidden = false;
   $('#desktopStageProgress').querySelector('i').style.width = pct + '%';
   $('#desktopStageStatus').textContent = phaseText
-    ? `${phaseText} · ${pct}% overall`
-    : pct
+    ? `${phaseText} · ${pct}% overall${etaText ? ` · ${etaText}` : ''}`
+    : nativeBackend() && d.text ? `${d.text} · ${frameProgress || pct + '%'}${etaText ? ` · ${etaText}` : ''}` : pct
       ? `Working · ${pct}%${etaText ? ` · ${etaText}` : ''}`
       : 'Working';
 }
 
 function renderGenerationStatus(d) {
   if (d.profileId && state.profile && d.profileId !== state.profile.id) return;
+  rememberNativeTiming(d, 'status');
   // Manual Revise Prompt requests report progress inside their sheet, not in
   // the generation/result card. Ignore this legacy server status defensively
   // so mixed-version updates cannot leave a stale "Revising prompt" card.
@@ -22648,8 +23610,9 @@ function renderGenerationStatus(d) {
     $('#desktopStageDims').textContent = phaseText || d.text || 'Working…';
     $('#desktopStageStatus').textContent = phaseText || d.text || 'Working…';
     if (d.isSampling === false) {
-      $('#livePct').textContent = '';
-      $('#livePct').title = '';
+      const timing = nativeBackend() ? nativeTimingText(d) : '';
+      $('#livePct').textContent = timing;
+      $('#livePct').title = timing;
       $('#desktopStageProgress').hidden = true;
       const st = document.querySelector(`.q-state[data-job-id="${d.jobId}"]`);
       if (st) {
@@ -22660,11 +23623,57 @@ function renderGenerationStatus(d) {
   }
 }
 
+function handleNativeItemSaved(data) {
+  if (data.profileId !== state.profile?.id || !data.itemId) return;
+  // This is an intermediate save: the same job is still doing its finish pass.
+  // Refetch with the current cookie so locked-folder contents remain private.
+  void refreshGallery(true).catch(() => {});
+}
+
 function connectEvents() {
   const es = new EventSource('/api/events');
+  for (const event of ['jobDone', 'imageCompositeDone', 'videoDone', 'upscaleDone', 'privateGalleryChanged', 'jobError', 'jobCancelled']) {
+    es.addEventListener(event, (message) => {
+      const data = JSON.parse(message.data);
+      if (data.profileId && data.profileId !== state.profile?.id) return;
+      nativeTimingTicker.forget(data.jobId);
+    });
+  }
+  es.addEventListener('queueReset', () => nativeTimingTicker.clear());
+  es.addEventListener('nativeItemSaved', (message) => handleNativeItemSaved(JSON.parse(message.data)));
+  es.addEventListener('nativeExportReady', (message) => { void handleAlphaSaveReady(JSON.parse(message.data)); });
+  es.addEventListener('privateGalleryChanged', (message) => {
+    const data = JSON.parse(message.data);
+    if (data.profileId && data.profileId !== state.profile?.id) return;
+    const wasActive = state.activeJobs.has(data.jobId) || state.upscaling.has(data.itemId) || state.animating.has(data.itemId);
+    progressEta.clear(data.jobId);
+    delete state.queueProgress[data.jobId];
+    state.activeJobs.delete(data.jobId);
+    state.activeJobSequences.delete(data.jobId);
+    state.compositeJobs.delete(data.jobId);
+    state.upscaling.delete(data.itemId);
+    state.animating.delete(data.itemId);
+    if (wasActive) {
+      setGenerating(false);
+      if (!state.activeJobs.size) stopLivePreviewSimulation();
+      $('#liveStatusText').textContent = 'Saved — check Library';
+      $('#livePct').textContent = '';
+    }
+    refreshGallery(true).then(() => {
+      const item = state.items.find((entry) => entry.id === data.itemId);
+      if (wasActive && item) focusCompletedDesktopOutput(item.id, data.kind === 'video' ? item.videos?.at(-1)?.id || 'image' : 'image');
+      if (wasActive && item && data.kind === 'video') showTransparentVideoReady(item, item.videos?.at(-1));
+    }).catch(() => {});
+    queueRefreshSoon();
+  });
   es.onopen = () => { reconcileGenerationAfterResume(); };
+  es.addEventListener('nativeModels', () => {
+    if (!nativeBackend() || nativeMetaRefreshTimer) return;
+    nativeMetaRefreshTimer = setTimeout(() => { nativeMetaRefreshTimer = null; void loadMeta(true); }, 1200);
+  });
   es.addEventListener('progress', (ev) => {
     renderGenerationProgress(JSON.parse(ev.data));
+    renderAlphaSaveProgress(JSON.parse(ev.data));
   });
   es.addEventListener('status', (ev) => {
     renderGenerationStatus(JSON.parse(ev.data));
@@ -22720,6 +23729,7 @@ function connectEvents() {
   });
   es.addEventListener('jobDone', (ev) => {
     const d = JSON.parse(ev.data);
+    if (d.profileId && d.profileId !== state.profile?.id) return;
     if (d.jobId === firstImageTutorialJobId && d.items && d.items[0]) {
       firstImageTutorialItemId = d.items[0].id;
       refreshGallery(true).then(() => completeFirstImageTutorial(d.items[0]));
@@ -22733,7 +23743,7 @@ function connectEvents() {
       setGenerating(false);
       if (d.items && d.items.length) {
         const completedItem = d.items[0];
-        showLivePreviewImage('/images/' + completedItem.file);
+        showLivePreviewImage('/images/' + (completedItem.upscaled || completedItem.file));
         $('#liveStatusText').textContent = 'Done — tap to view';
         $('#livePct').textContent = '';
         const open = () => {
@@ -22791,6 +23801,9 @@ function connectEvents() {
   });
   es.addEventListener('videoDone', (ev) => {
     const d = JSON.parse(ev.data);
+    const profileId = state.profile?.id;
+    if (d.profileId && d.profileId !== profileId) return;
+    const selectedItemId = state.currentItem?.id, selectedMedia = state.currentMedia;
     progressEta.clear(d.jobId);
     delete state.queueProgress[d.jobId];
     state.activeJobSequences.delete(d.jobId);
@@ -22804,14 +23817,19 @@ function connectEvents() {
       showLivePreviewImage('/images/' + d.item.file);
       $('#liveStatusText').textContent = 'Video ready — tap to view';
       $('#livePct').textContent = '';
-      const open = () => { refreshGallery().then(() => openLightbox(d.item.id, newest)); };
+      const open = () => { refreshGallery().then(() => {
+        if (state.profile?.id === profileId) openLightbox(d.item.id, newest);
+      }); };
       $('#livePreviewImg').onclick = open;
       $('#liveStatusText').onclick = open;
     }
     toast('✓ Video ready');
     refreshGallery(true).then(() => {
+      if (state.profile?.id !== profileId) return;
       focusCompletedDesktopOutput(d.item.id, newest);
-      if (state.currentItem && state.currentItem.id === d.item.id) {
+      const item = state.items?.find((entry) => entry.id === d.item.id);
+      if (item) showTransparentVideoReady(item, item.videos?.find((video) => video.id === newest));
+      if (selectedItemId === d.item.id && state.currentItem?.id === selectedItemId && state.currentMedia === selectedMedia) {
         openLightbox(d.item.id, newest);
       }
     });
@@ -22819,17 +23837,22 @@ function connectEvents() {
   });
   es.addEventListener('upscaleDone', (ev) => {
     const d = JSON.parse(ev.data);
+    const profileId = state.profile?.id;
+    if (d.profileId && d.profileId !== profileId) return;
+    const selectedItemId = state.currentItem?.id, selectedMedia = state.currentMedia;
     progressEta.clear(d.jobId);
     delete state.queueProgress[d.jobId];
     state.upscaling.delete(d.item.id);
     toast('✓ Upscaled');
     refreshGallery(true).then(() => {
-      if (state.currentItem && state.currentItem.id === d.item.id) openLightbox(d.item.id);
+      if (state.profile?.id === profileId && selectedItemId === d.item.id
+        && state.currentItem?.id === selectedItemId && state.currentMedia === selectedMedia) openLightbox(d.item.id);
     });
   });
   es.addEventListener('jobError', (ev) => {
     const d = JSON.parse(ev.data);
     if (d.profileId && (!state.profile || d.profileId !== state.profile.id)) return;
+    failAlphaSaveJob(d.jobId);
     progressEta.clear(d.jobId);
     delete state.queueProgress[d.jobId];
     state.activeJobSequences.delete(d.jobId);
@@ -22848,6 +23871,7 @@ function connectEvents() {
   es.addEventListener('jobCancelled', (ev) => {
     const d = JSON.parse(ev.data);
     if (d.profileId && (!state.profile || d.profileId !== state.profile.id)) return;
+    failAlphaSaveJob(d.jobId);
     progressEta.clear(d.jobId);
     delete state.queueProgress[d.jobId];
     state.activeJobSequences.delete(d.jobId);
@@ -22892,21 +23916,26 @@ function isUpscaleJob() { return state.upscaling.size > 0; }
 /* ------------------------------------------------------------------ */
 
 function refreshGallery(soft, options = {}) {
+  const revision = ++galleryRefreshRevision;
+  const profileId = state.profile?.id;
+  const current = () => revision === galleryRefreshRevision && profileId === state.profile?.id;
   const request = (async () => {
     try {
       const conditionalRevision = options.conditional ? galleryDataRevision : '';
       const data = await api('/api/gallery' + (conditionalRevision
         ? `?revision=${encodeURIComponent(conditionalRevision)}`
         : ''));
+      if (!current()) return;
       galleryDataUpdatedAt = Date.now();
       if (data.unchanged) {
         galleryDataRevision = String(data.revision || galleryDataRevision);
         return;
       }
       state.folders = data.folders;
-      state.items = data.items;
+      state.items = window.MixVideoFinishing?.galleryItem ? data.items.map(window.MixVideoFinishing.galleryItem) : data.items;
       state.uploadedAssets = Array.isArray(data.uploadedAssets) ? data.uploadedAssets : [];
       state.privateUnlocked = !!data.unlocked;
+      if (typeof lightboxMotionPreview !== 'undefined') lightboxMotionPreview?.validate();
       galleryDataRevision = String(data.revision || '');
       if (!['all', 'uploaded-assets'].includes(state.activeFolder) && !state.folders.some((f) => f.id === state.activeFolder)) {
         state.activeFolder = 'all';
@@ -22919,10 +23948,12 @@ function refreshGallery(soft, options = {}) {
       renderDesktopStage();
       updatePrivacyButton();
     } catch (e) {
-      if (!soft) toast(e.message, true);
+      if (!soft && current()) toast(e.message, true);
     } finally {
-      firstRunTutorialGalleryLoaded = true;
-      maybeShowFirstRunTutorial();
+      if (current()) {
+        firstRunTutorialGalleryLoaded = true;
+        maybeShowFirstRunTutorial();
+      }
     }
   })();
   const tracked = request.finally(() => {
@@ -22999,6 +24030,7 @@ $('#privateUnlockForm').addEventListener('submit', (event) => {
 async function lockPrivateGallery() {
   await api('/api/private/lock', { method: 'POST' });
   state.privateUnlocked = false;
+  if (lightboxMotionPreview) closeLightbox();
   if ((state.folders || []).some((f) => f.id === state.activeFolder && f.locked)) state.activeFolder = 'all';
   await refreshGallery();
   toast('Locked folders hidden');
@@ -23229,6 +24261,8 @@ function videoEngineLabel(engine, info) {
 
 function galleryImageModelLabel(item) {
   if (!item) return '';
+  const nativeLabel = NativeAdapter?.imageModelLabel(item);
+  if (nativeLabel) return nativeLabel;
   if (item.mode === 'edit') return editEngineLabel(item.editEngine || 'klein4');
   if (item.mode === 't2i' && item.imageEngine === 'qwen21') return 'Qwen Image 2.1';
   if (item.mode === 't2i') return item.krea2Turbo === false ? 'Krea 2 Raw' : 'Krea 2 Turbo';
@@ -23237,6 +24271,8 @@ function galleryImageModelLabel(item) {
 
 function galleryCardModelLabel(item) {
   if (!item) return '';
+  const nativeLabel = NativeAdapter?.imageModelLabel(item, true);
+  if (nativeLabel) return nativeLabel;
   if (item.mode === 't2i' && item.imageEngine === 'qwen21') return 'Qwen Image 2.1';
   if (item.mode === 't2i') return item.krea2Turbo === false ? 'Raw' : 'Turbo';
   return galleryImageModelLabel(item);
@@ -23295,6 +24331,7 @@ function setDesktopStageMedia({ image = '', video = '', poster = '' } = {}) {
     }
     vid.hidden = false;
     if (desktopWorkspaceActive() && state.mediaPreferences.videoPreviews
+      && !$('#lightbox')?.classList.contains('show')
       && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
       vid.play().catch(() => { /* autoplay is an enhancement */ });
     }
@@ -23560,8 +24597,8 @@ function renderDesktopStage(item, mediaSel) {
   info.dataset.itemId = item.id;
   info.dataset.media = selectedVideo ? selectedVideo.id : 'image';
   setDesktopStageMedia({
-    image,
-    video: selectedVideo ? '/videos/' + selectedVideo.file : '',
+    image: /\.gif$/i.test(selectedVideo?.file || '') ? '/videos/' + selectedVideo.file : image,
+    video: selectedVideo && selectedVideo.info?.processed !== 'alpha-export' ? '/videos/' + selectedVideo.file : '',
     poster: image,
   });
   const galleryGroup = activeGalleryGroup(item);
@@ -23654,15 +24691,16 @@ function renderDesktopStageActions(item, video) {
   const extend = $('#desktopStageExtend');
   const move = $('#desktopStageMove');
   const videoComposite = !!video?.info?.composite;
-  use.hidden = item.mode === 'composite' || videoComposite;
+  const gif = /\.gif$/i.test(video?.file || '');
+  use.hidden = item.mode === 'composite' || videoComposite || gif || (nativeBackend() && isAlphaVideo(video));
   use.setAttribute('aria-label', video ? 'Use video' : 'Use image');
   use.title = video ? 'Use video' : 'Use image';
-  process.hidden = item.mode === 'composite' || videoComposite;
+  process.hidden = item.mode === 'composite' || videoComposite || gif || (nativeBackend() && !!video && !nativeVideoUpscaleAvailable() && !nativeRtxVideoAvailable() && (!nativeAlphaAvailable() || isAlphaVideo(video)) && !videoComparisonAvailable(video));
   process.setAttribute('aria-label', video ? 'Process video' : (item.upscaled ? 'Re-upscale image' : 'Upscale image'));
   process.title = video ? 'Process video' : (item.upscaled ? 'Re-upscale' : 'Upscale');
   process.toggleAttribute('aria-haspopup', !!video);
   if (!video) process.removeAttribute('aria-expanded');
-  extend.hidden = item.mode === 'composite' || videoComposite;
+  extend.hidden = item.mode === 'composite' || videoComposite || gif || (nativeBackend() && !!video);
   extend.setAttribute('aria-label', video ? 'Extend video' : 'Animate image');
   extend.title = video ? 'Extend video' : 'Animate image';
   move.hidden = item.mode === 'composite' || videoComposite;
@@ -23680,8 +24718,8 @@ function activeDesktopStageMedia() {
 const DESKTOP_INPUT_STATE_KEYS = [
   'createMode', 'enhance', 'aspect', 'mp', 'width', 'height', 'customDims',
   'editAspectOverride', 'editAspect', 'editMp', 'editWidth', 'editHeight', 'editOutpaint', 'editOutpaintPosition', 'editOutpaintOffsetX', 'editOutpaintOffsetY', 'editOutpaintScale', 'editOutpaintFeather', 'editOutpaintMaskOffset',
-  'editUpscaleEnabled', 'editUpscaleResolution', 'editUpscaleProfile', 'editUpscaleNoise', 'editUpscaleExpanded', 'editSequential',
-  'createUpscaleEnabled', 'createUpscaleResolution', 'createUpscaleProfile', 'createUpscaleNoise', 'createUpscaleExpanded',
+  'editUpscaleEnabled', 'editUpscaleMethod', 'editUpscaleScale', 'editUpscaleResolution', 'editUpscaleProfile', 'editUpscaleNoise', 'editUpscaleExpanded', 'editSequential',
+  'createUpscaleEnabled', 'createUpscaleMethod', 'createUpscaleScale', 'createUpscaleResolution', 'createUpscaleProfile', 'createUpscaleNoise', 'createUpscaleExpanded',
   'imageEngine', 'qwen21Steps', 'qwen21Cfg', 'qwen21Loras', 'imageResolutions',
   'qwenAngles', 'qwenAnglesMode', 'qwenAngleElevations', 'qwenAngleDistances', 'qwenQuality', 'krea2RefBoost',
   'prompts', 'promptPresetSelections', 'loras', 'videoLoras', 'editLoras', 'editLorasByEngine', 'editEngine', 'refs', 'promptSourceImage', 'promptAssistantUseSource',
@@ -23694,7 +24732,7 @@ const DESKTOP_INPUT_STATE_KEYS = [
   'vidRef', 'vidEnd', 'vidDrive', 'vidFace', 'vidAudio', 'vidEngine', 'vidSigma', 'vidSmooth', 'vidWanQuality', 'vidLtx25Quality',
   'vidH3Mode', 'vidH3MatchSource', 'vidH3MatchReferenceVideo', 'vidH3Xl', 'vidH3AttentionBackend', 'vidH3Turbo', 'vidH3LongContext', 'vidH3TurboStrength', 'vidH3TurboSteps', 'vidH3RefTurboSteps', 'vidH3Steps', 'vidH3RefImageSize', 'vidH3RefSlots', 'vidH3References',
   'vidScailMode', 'vidScailFps', 'vidScailStableTracking', 'vidScailChunkFrames', 'vidScailChunkOverlap', 'vidAutoMotionPrompt',
-  'videoCameraMotions', 'videoCameraMotionPhrase', 'videoCameraGuide',
+  'videoCameraMotions', 'videoCameraMotionPhrase', 'videoCameraGuide', 'videoFinishing', 'alphaProcessModelMode',
   'generationTuning',
 ];
 const desktopInputHistory = { entries: [], index: -1, restoring: false };
@@ -23948,17 +24986,57 @@ $('#desktopStageLike').addEventListener('click', () => {
   setTimeout(() => renderDesktopStage(item, video ? video.id : 'image'), 0);
 });
 
+function saveGalleryVideo(item, video) {
+  if (!item || !video?.file) return;
+  mirrorGalleryExport({ id: item.id, asset: 'video', videoId: video.id });
+  const link = document.createElement('a');
+  const extension = /\.(mov|webm|mp4|gif)$/i.exec(video.file)?.[1]?.toLowerCase() || 'mp4';
+  link.href = '/videos/' + encodeURIComponent(video.file) + '?download=1&itemId=' + encodeURIComponent(item.id);
+  link.type = { mov: 'video/quicktime', webm: 'video/webm', mp4: 'video/mp4', gif: 'image/gif' }[extension];
+  link.download = typeof window !== 'undefined' && window.MixMediaFilename
+    ? window.MixMediaFilename.filename(item, { media: video, file: video.file })
+    : generationDownloadStem(item, 'mix_studio') + (video.info?.transparent ? '_transparent' : '') + '.' + extension;
+  link.click();
+}
+function showTransparentVideoReady(item, video) {
+  if (video?.info?.transparent !== true) return;
+  const name = /\.gif$/i.test(video.file) ? 'GIF' : 'video';
+  $('#liveStatusText').textContent = `Transparent ${name} ready — tap to save`;
+  const save = () => saveGalleryVideo(item, video);
+  $('#livePreviewImg').onclick = save;
+  $('#liveStatusText').onclick = save;
+  toast(`Transparent ${name} ready · choose Save transparent ${name}`);
+}
+function videoSaveMenuItems(item, video) {
+  const transparent = video.info?.transparent === true;
+  const gif = /\.gif$/i.test(video.file);
+  const choices = [{ label: transparent ? (gif ? 'Save transparent GIF' : 'Save transparent video') : isAlphaVideo(video) ? 'Save alpha matte' : 'Save video',
+    detail: transparent ? (gif ? 'GIF · hard transparency edges · no audio' : /\.mov$/i.test(video.file) ? 'ProRes 4444 · transparent background' : 'WebM · transparent background') : 'Original file',
+    icon: 'save', action: () => saveGalleryVideo(item, video) }];
+  const pair = window.MixAlphaPreview?.pair(item, video);
+  if (pair) {
+    const supported = videoFinishingCapabilities().alphaVideoExport || {};
+    for (const [format, quality, gifSize, name, detail] of [
+      ['webm', 'share', undefined, 'WebM', 'Compact · recommended for sharing'],
+      ['webm', 'high', undefined, 'WebM · high quality', 'Larger file · finer detail'],
+      ['prores', undefined, undefined, 'ProRes', 'ProRes 4444 · editing'],
+      ['gif', undefined, 'compact', 'GIF · compact', 'Up to 512 px · hard edges · no audio'],
+      ['gif', undefined, 'original', 'GIF · original size', 'Original resolution · hard edges · no audio. Use video for soft edges.'],
+    ]) {
+      const existing = window.MixVideoFinishing?.existingAlphaExport(item, pair, format, quality, gifSize);
+      if (existing?.id === video.id) continue;
+      const ready = readyAlphaDownload(item, pair, format, quality, gifSize);
+      const unavailable = format === 'gif' && !existing && !ready ? window.MixVideoFinishing?.gifExportError(pair, videoFinishingCapabilities()) : '';
+      if (existing || ready || supported[format] === true) choices.push({ label: `Save transparent ${name}${alphaDownloadSize(ready)}`,
+        detail: unavailable || (ready?.width && ready?.height ? `${ready.width} × ${ready.height} · ${detail}` : detail), disabled: !!unavailable, icon: 'save',
+        action: () => existing ? saveGalleryVideo(item, existing) : exportAlphaVideo(item, pair, format, quality, gifSize) });
+    }
+  }
+  if (!gif) choices.push({ label: 'Documentation video', detail: 'Source + settings + result', icon: 'documentation', action: () => saveDocumentationVideo(item, video) });
+  return choices;
+}
 function desktopStageSaveMenuItems(item, video) {
-  if (video) return [
-    { label: 'Save video', detail: 'Original result', icon: 'save', action: () => {
-      mirrorGalleryExport({ id: item.id, asset: 'video', videoId: video.id });
-      const link = document.createElement('a');
-      link.href = '/videos/' + video.file;
-      link.download = generationDownloadStem(item, 'mix_studio') + '.mp4';
-      link.click();
-    } },
-    { label: 'Documentation video', detail: 'Source + settings + result', icon: 'documentation', action: () => saveDocumentationVideo(item, video) },
-  ];
+  if (video) return videoSaveMenuItems(item, video);
   const choices = [];
   const huntLayouts = item.mode === 'composite' && item.strengthHunt?.documentation ? item.strengthHunt.layouts : null;
   if (huntLayouts?.row && huntLayouts?.square) {
@@ -24002,8 +25080,8 @@ $('#desktopStageEdit').addEventListener('click', () => {
   if (!item) return;
   const choices = video
     ? [
-      { label: 'Reuse settings', detail: 'Load this video setup', icon: 'reuse', action: () => reuseVideo(item, video) },
-      { label: 'Motion input', detail: 'Use in the Video tab', icon: 'motion', action: () => sendVideoAsDrive(item, video) },
+      ...(!(nativeBackend() && isAlphaVideo(video)) ? [{ label: 'Reuse settings', detail: 'Load this video setup', icon: 'reuse', action: () => reuseVideo(item, video) }] : []),
+      ...(scailMotionAvailable() ? [{ label: 'Motion input', detail: 'Use in the Video tab', icon: 'motion', action: () => sendVideoAsDrive(item, video) }] : []),
     ]
     : galleryImageDestinationActions(item);
   if (!video && item.sourceItemId && state.items.some((entry) => entry.id === item.sourceItemId)) choices.push({ label: 'Original', detail: 'Source image', icon: 'original', action: () => selectDesktopLibraryItem(state.items.find((entry) => entry.id === item.sourceItemId), 'image') });
@@ -24016,23 +25094,15 @@ $('#desktopStageUpscale').addEventListener('click', () => {
   const { item, video } = activeDesktopStageMedia();
   if (!item) return;
   if (!video) return openUpscaleSheet(item);
-  const choices = [
-    { label: 'SeedVR2 upscale', detail: 'AI detail restoration · 2×', icon: 'process', action: () => processVideo(item, video, 'upscale', 'seedvr2') },
-    { label: 'RTX upscale', detail: 'Fast video super resolution · 2×', icon: 'process', action: () => processVideo(item, video, 'upscale', 'rtx') },
+  const choices = [];
+  if (!nativeBackend() || nativeVideoUpscaleAvailable()) choices.push({ label: 'SeedVR2 upscale', detail: 'AI detail restoration · 2×', icon: 'process', action: () => processVideo(item, video, 'upscale', 'seedvr2') });
+  if ((!nativeBackend() || nativeAlphaAvailable()) && !isAlphaVideo(video)) choices.push({ label: 'Alpha matte', detail: window.MixVideoFinishing?.alphaDetail(videoFinishingCapabilities()) || 'LTX 2.5 Beta', icon: 'process', action: () => processVideo(item, video, 'alpha') });
+  if (!nativeBackend() || nativeRtxVideoAvailable()) choices.push({ label: 'RTX upscale', detail: 'Fast video super resolution · 2×', icon: 'process', action: () => processVideo(item, video, 'upscale', 'rtx') });
+  if ((!nativeBackend() || nativeInterpolationAvailable()) && !isAlphaVideo(video)) choices.push(
     { label: 'Increase FPS', detail: 'RIFE interpolation', icon: 'process', action: () => processVideo(item, video, 'interpolate') },
-  ];
-  if (video.info?.engine === 'scail' && video.info?.driveVideoName && !video.info?.composite) choices.push({
-    label: 'Side-by-side', detail: 'Reference and result', icon: 'composite', action: async () => {
-      try {
-        toast('Building side-by-side comparison…');
-        const result = await api('/api/composite', {
-          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: item.id, videoId: video.id }),
-        });
-        state.activeJobs.add(result.jobId);
-        $('#genLbl').textContent = genLabel();
-        queueRefreshSoon();
-      } catch (error) { toast(error.message, true); }
-    },
+  );
+  if (videoComparisonAvailable(video)) choices.push({
+    label: 'Side-by-side', detail: 'Motion input and result', icon: 'composite', action: () => createVideoComparison(item, video),
   });
   openActionMenu($('#desktopStageUpscale'), choices, { menuTitle: 'Process video', tone: 'video' });
 });
@@ -24084,6 +25154,7 @@ function generationDisplayName(item, media = null) {
 }
 
 function generationDownloadStem(item, fallback = 'generation') {
+  if (typeof window !== 'undefined' && window.MixMediaFilename) return window.MixMediaFilename.stem(item, { fallback });
   const raw = String((item && item.name) || (item && item.prompt) || fallback).trim();
   return raw
     .replace(/\.[a-z0-9]{1,8}$/i, '')
@@ -26204,7 +27275,7 @@ function renderGrid() {
       + (galleryGroupName ? ' has-group-name' : '')
       + (hasAttachedComposite ? ' has-attached-composite' : '');
     const latestVideo = latestGalleryVideo(it);
-    if (latestVideo && state.mediaPreferences.videoPreviews) {
+    if (latestVideo && latestVideo.info?.processed !== 'alpha-export' && state.mediaPreferences.videoPreviews) {
       const posterSource = galleryImageSource(it);
       const poster = document.createElement('img');
       poster.className = 'gallery-card-poster';
@@ -26878,6 +27949,7 @@ document.addEventListener('keydown', (event) => {
 });
 
 document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) void checkClientReleaseAfterResume();
   if (document.hidden || !galleryPreviewMotionAllowed()) {
     suspendGalleryPreviewPlayback();
   } else {
@@ -26885,13 +27957,125 @@ document.addEventListener('visibilitychange', () => {
     reconcileGenerationAfterResume();
   }
 });
-window.addEventListener('pageshow', () => { reconcileGenerationAfterResume(); });
-window.addEventListener('focus', () => { reconcileGenerationAfterResume(); });
-window.addEventListener('online', () => { reconcileGenerationAfterResume(); });
+window.addEventListener('pageshow', () => { reconcileGenerationAfterResume(); void checkClientReleaseAfterResume(); });
+window.addEventListener('focus', () => { reconcileGenerationAfterResume(); void checkClientReleaseAfterResume(); });
+window.addEventListener('online', () => { reconcileGenerationAfterResume(); void checkClientReleaseAfterResume(); });
 
 let galleryTap = null;
 let lightboxTap = null;
 let lightboxVideoTap = null;
+let lightboxAlphaPreview = null;
+let lightboxMotionPreview = null;
+let desktopStageLightboxResume = null;
+function pauseDesktopStageForLightbox() {
+  const video = $('#desktopStageVideo');
+  if (!video) return;
+  if (!video.paused) desktopStageLightboxResume = { video, source: video.getAttribute('src'), profileId: state.profile?.id };
+  video.pause();
+}
+function resumeDesktopStageAfterLightbox() {
+  const previous = desktopStageLightboxResume;
+  desktopStageLightboxResume = null;
+  if (!previous || previous.profileId !== state.profile?.id || previous.video.getAttribute('src') !== previous.source
+    || $('#lightbox')?.classList.contains('show') || !desktopWorkspaceActive() || !state.mediaPreferences.videoPreviews
+    || document.visibilityState !== 'visible' || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  previous.video.play().catch(() => { /* autoplay may require another gesture */ });
+}
+function resetLightboxAlphaPreview() {
+  lightboxMotionPreview?.destroy(); lightboxMotionPreview = null;
+  lightboxAlphaPreview?.destroy(); lightboxAlphaPreview = null;
+  const panel = $('#lbAlphaPanel'); if (panel) panel.hidden = true;
+  const save = $('#lbAlphaSave'); if (save) { save.hidden = true; save.onclick = null; }
+  const select = panel?.querySelector('[data-alpha-select]'); if (select) select.hidden = false;
+  const transport = panel?.querySelector('.alpha-preview-transport'); if (transport) transport.hidden = false;
+  $('#lbImg')?.classList.remove('transparent-gif-preview');
+}
+function configureAlphaSave(item, selected, pair) {
+  const button = $('#lbAlphaSave'); if (!button) return;
+  button.hidden = true; button.onclick = null; button.disabled = false;
+  if (selected?.info?.transparent && /\.gif$/i.test(selected.file)) {
+    button.hidden = false; button.textContent = 'Save transparent GIF';
+    button.title = 'GIF with hard transparency edges and no audio. Use video for soft edges.';
+    button.onclick = () => saveGalleryVideo(item, selected);
+    return;
+  }
+  if (!pair) return;
+  const formats = videoFinishingCapabilities().alphaVideoExport || {};
+  const preferred = [...transparentReadyDownloads.values()].findLast(entry => entry.profileId === state.profile?.id
+    && entry.item.id === item.id && entry.pair.source.id === pair.source.id && entry.pair.matte.id === pair.matte.id);
+  const selectedFormat = selected?.info?.format || selected?.info?.nativeParams?.format;
+  const format = preferred?.format || (selected?.info?.transparent && ['prores', 'webm', 'gif'].includes(selectedFormat) ? selectedFormat
+    : formats.webm === true ? 'webm' : formats.prores === true ? 'prores' : 'gif');
+  const quality = format === 'webm' ? preferred?.quality || 'share' : undefined;
+  const gifSize = format === 'gif' ? preferred?.gifSize || 'compact' : undefined;
+  const existing = window.MixVideoFinishing?.existingAlphaExport(item, pair, format, quality, gifSize);
+  const ready = readyAlphaDownload(item, pair, format, quality, gifSize);
+  if (!existing && !ready && formats[format] !== true) return;
+  button.hidden = false;
+  button.textContent = ready ? `Save ${alphaDownloadName(format, quality)}${alphaDownloadSize(ready)}` : `Save transparent ${format === 'gif' ? 'GIF' : 'video'}`;
+  button.title = format === 'gif' ? `${ready?.width && ready?.height ? ready.width + ' × ' + ready.height : gifSize === 'compact' ? 'Up to 512 px' : 'Original resolution'} · hard transparency edges · no audio. Use video for soft edges.`
+    : format === 'prores' ? 'ProRes 4444 (.mov) with a transparent background' : `WebM (.webm) · ${quality === 'high' ? 'high quality' : 'compact sharing version'}`;
+  const unavailable = format === 'gif' && !existing && !ready ? window.MixVideoFinishing?.gifExportError(pair, videoFinishingCapabilities()) : '';
+  if (unavailable) { button.disabled = true; button.title = unavailable; }
+  button.onclick = () => existing ? saveGalleryVideo(item, existing) : exportAlphaVideo(item, pair, format, quality, gifSize);
+  const pending = [...transparentSaveRequests.values()].find(entry => entry.profileId === state.profile?.id && entry.item.id === item.id
+    && entry.pair.source.id === pair.source.id && entry.pair.matte.id === pair.matte.id);
+  if (pending) { button.disabled = true; button.textContent = `Preparing ${alphaDownloadName(pending.format, pending.quality)}…`; }
+}
+function attachLightboxAlphaPreview(pair, selected, timeline = null) {
+  if (!window.MixAlphaPreview) return;
+  try {
+    if (!pair) {
+      lightboxAlphaPreview = window.MixAlphaPreview.mountVideo?.({ video: $('#lbVideo'), panel: $('#lbAlphaPanel'),
+        timeline, onError: (error) => toast(error.message || 'The video could not be displayed.', true) }) || null;
+      return;
+    }
+    lightboxAlphaPreview = window.MixAlphaPreview.mount({ video: $('#lbVideo'), canvas: $('#lbAlphaCanvas'), panel: $('#lbAlphaPanel'),
+      sourceUrl: '/videos/' + pair.source.file, matteUrl: '/videos/' + pair.matte.file,
+      fps: pair.source.info?.fps || pair.matte.info?.fps || 24,
+      mode: isAlphaVideo(selected) || selected.info?.transparent ? 'checker' : 'original',
+      onError: (error) => toast(error.message || 'The alpha preview could not be displayed.', true) });
+  } catch (error) {
+    resetLightboxAlphaPreview(); $('#lbVideo').controls = true;
+    toast(error.message || 'The video could not be displayed.', true);
+  }
+}
+function attachLightboxMotionPreview(item, selected, pair, button) {
+  const api = window.MixVideoSourceToggle;
+  if (!api) return;
+  const profileId = state.profile?.id, unlocked = state.privateUnlocked;
+  const motion = api.source(selected.info, state.items, profileId);
+  if (!motion) { toast('The saved motion input is no longer available in this profile.', true); return; }
+  const resultUrl = '/videos/' + (pair?.source.file || selected.file);
+  let resultMode = lightboxAlphaPreview?.state?.().mode;
+  lightboxMotionPreview = api.create({ video: $('#lbVideo'), resultUrl, motion,
+    isCurrent: () => profileId === state.profile?.id && unlocked === state.privateUnlocked
+      && state.currentItem?.id === item.id && state.currentMedia?.id === selected.id
+      && $('#lightbox').classList.contains('show')
+      && state.items.some(candidate => candidate.id === item.id)
+      && api.source(selected.info, state.items, profileId)?.url === motion.url,
+    beforeSwitch: (wasInput) => {
+      if (!wasInput) resultMode = lightboxAlphaPreview?.state?.().mode || resultMode;
+      lightboxAlphaPreview?.destroy(); lightboxAlphaPreview = null;
+      $('#lbAlphaSave').hidden = true;
+    },
+    ready: (input, timeline) => {
+      attachLightboxAlphaPreview(input ? null : pair, selected, timeline);
+      if (!input) {
+        if (resultMode) lightboxAlphaPreview?.setMode?.(resultMode);
+        configureAlphaSave(item, selected, pair);
+      }
+    },
+    changed: ({ input, loading }) => {
+      button.innerHTML = `${loading ? '<span class="spin"></span>' : actionIconMarkup(input ? 'video' : 'motion')}<span>${input ? 'Result video' : 'Motion input'}</span>`;
+      button.setAttribute('aria-busy', String(loading)); button.setAttribute('aria-pressed', String(input));
+      button.title = input ? 'Return to the result at the same playback position' : 'View the saved motion input trim';
+    },
+    onError: error => toast(error.message, true),
+  });
+  lightboxMotionPreview.toggle();
+}
+window.addEventListener('pagehide', resetLightboxAlphaPreview);
 let lightboxVideoPointer = null;
 let suppressLightboxVideoClick = false;
 let lightboxSwipeSuppressTap = false;
@@ -28388,6 +29572,7 @@ function preloadLightboxNeighbors(item) {
 function openLightbox(id, mediaSel, options = {}) {
   const it = state.items.find((x) => x.id === id);
   if (!it) return;
+  resetLightboxAlphaPreview();
   resetLibrarySplat();
   handoffGalleryPreviewsToFocusedMedia();
   clearLightboxTap();
@@ -28395,6 +29580,7 @@ function openLightbox(id, mediaSel, options = {}) {
   lightboxPendingFocus = options.zoomFocus && options.zoomFocus.zoom > 1 ? Object.assign({ itemId: id }, options.zoomFocus) : null;
   resetLightboxSwipeVisuals();
   const freshOpen = !$('#lightbox').classList.contains('show');
+  if (freshOpen) pauseDesktopStageForLightbox();
   const focusFromExpandedLibrary = freshOpen
     && desktopWorkspaceActive()
     && document.body.classList.contains('desktop-library-expanded');
@@ -28419,6 +29605,7 @@ function openLightbox(id, mediaSel, options = {}) {
   let sel = mediaSel;
   if (!selSplat && sel !== 'image' && !videos.some((v) => v.id === sel) && !composites.some((composite) => 'composite:' + composite.id === sel)) sel = 'image';
   const selVideo = videos.find((v) => v.id === sel) || null;
+  const alphaPair = selVideo ? window.MixAlphaPreview?.pair(it, selVideo) : null;
   const selComposite = composites.find((composite) => 'composite:' + composite.id === sel) || null;
   state.currentMedia = selSplat ? { type: 'splat', id: selSplat.id } : selVideo ? { type: 'video', id: selVideo.id }
     : (selComposite ? { type: 'composite', id: selComposite.id } : { type: 'image', id: 'image' });
@@ -28431,19 +29618,29 @@ function openLightbox(id, mediaSel, options = {}) {
 
   const vid = $('#lbVideo');
   const referencePreview = $('#lbReferenceImg');
-  const referenceWrap = referencePreview.parentElement;
+  const referenceWrap = referencePreview.closest('.lightbox-img-wrap');
   referenceWrap.classList.remove('reference-preview-active');
   referencePreview.classList.remove('active');
   referencePreview.hidden = true;
   referencePreview.removeAttribute('src');
-  if (selVideo) {
+  if (selVideo && /\.gif$/i.test(selVideo.file)) {
+    try { vid.pause(); } catch { /* noop */ }
+    vid.hidden = true; vid.removeAttribute('src');
+    $('#lbImg').hidden = false; $('#lbImg').src = '/videos/' + selVideo.file;
+    $('#lbImg').classList.add('transparent-gif-preview');
+    $('#lbAlphaPanel').hidden = false;
+    $('#lbAlphaPanel').querySelector('.alpha-preview-selector').hidden = false;
+    $('#lbAlphaPanel').querySelector('[data-alpha-select]').hidden = true;
+    $('#lbAlphaPanel').querySelector('.alpha-preview-transport').hidden = true;
+  } else if (selVideo) {
     $('#lbImg').hidden = true;
     vid.hidden = false;
     vid.controls = true;
-    vid.preload = 'metadata';
-    vid.src = '/videos/' + selVideo.file;
+    vid.preload = 'auto';
+    vid.src = '/videos/' + (alphaPair?.source.file || selVideo.file);
     vid.poster = '/images/' + it.file;
     vid.load();
+    attachLightboxAlphaPreview(alphaPair, selVideo);
   } else {
     try { vid.pause(); } catch { /* noop */ }
     vid.hidden = true;
@@ -28550,7 +29747,7 @@ function openLightbox(id, mediaSel, options = {}) {
     };
     mkChip('Image', 'image', !!it.liked);
     composites.forEach((composite) => mkChip(composite.label || 'Before + after', 'composite:' + composite.id, false, 'composite'));
-    videos.forEach((v, i) => mkChip(`Video ${i + 1}`, v.id, !!v.liked, 'video'));
+    videos.forEach((v, i) => mkChip(/\.gif$/i.test(v.file) ? 'GIF' : v.info?.alphaMatte ? 'Alpha matte' : `Video ${i + 1}`, v.id, !!v.liked, 'video'));
     (it.splats || []).forEach((scene, index) => {
       const button = document.createElement('button');
       button.type = 'button';
@@ -28590,6 +29787,7 @@ function openLightbox(id, mediaSel, options = {}) {
   };
   if (selVideo) {
     const info = selVideo.info || {};
+    if (/\.gif$/i.test(selVideo.file)) meta.push('<b>GIF:</b> Hard transparency edges · no audio. Use video for soft edges.');
     const usedPromptPresets = promptPresetsForItem(info);
     const model = videoEngineLabel(info.engine);
     const workflowModel = info.workflow === 'director' ? videoEngineLabel(info.engine, info) : model;
@@ -28613,9 +29811,20 @@ function openLightbox(id, mediaSel, options = {}) {
     if (info.negativePrompt) meta.push(copyableMeta('Negative prompt', info.negativePrompt));
     if (info.refinedMotionPrompt) meta.push(copyableMeta('Enhanced motion', info.refinedMotionPrompt));
     if (info.durationMs) meta.push(`<b>Generated in:</b> ${formatDuration(info.durationMs)}`);
+    if (info.alphaMatte && info.alphaModelMode) meta.push(`<b>Alpha models:</b> ${info.alphaModelMode === 'int8' ? 'INT8 · Preview' : 'Configured models'}`);
+    const videoPerformance = window.MixNativePerformance?.details(info);
+    if (videoPerformance) meta.push(videoPerformance);
+    const finishingStatus = window.MixVideoFinishing?.statusForVideo(it, selVideo);
+    if (finishingStatus?.phase) {
+      const finishingLabel = { complete: 'Complete', failed: 'Failed · saved outputs preserved', cancelled: 'Cancelled · saved outputs preserved', interpolate: 'Smoothing motion', alpha: 'Creating alpha matte', rtx: 'RTX upscaling' }[finishingStatus.phase];
+      if (finishingLabel) meta.push(`<b>Finishing:</b> ${escapeHtml(finishingLabel)}`);
+      if (finishingStatus.phase === 'complete' && Number.isFinite(finishingStatus.durationMs) && finishingStatus.durationMs > 0) {
+        meta.push(`<b>Total with finishing:</b> ${formatDuration(finishingStatus.durationMs)}`);
+      }
+    }
     if (info.frames && info.fps) {
       const scailFlags = [info.scailMode && `SCAIL ${info.scailMode}`, info.scailFps && `${info.scailFps} fps generation`, info.scailMode === 'chunked' && info.scailStableTracking && 'stable', info.scailMode === 'chunked' && info.scailChunkFrames && `${info.scailChunkFrames}f chunks`, info.scailMode === 'chunked' && info.scailChunkOverlap && `${info.scailChunkOverlap}f overlap`].filter(Boolean).join(', ');
-      const flags = [info.composite && 'side-by-side', info.faceId && 'Face ID', info.processed === 'upscale' && `${info.upscaleEngine === 'seedvr2' ? 'SeedVR2' : 'RTX'} upscale`, info.processed === 'interpolate' && 'RIFE pass', info.processed === 'extend' && 'extended', info.h3LongContext && `${info.h3LongContextClips || 2}-clip Long context`, info.smooth && `RIFE ${info.smooth}×`, info.fourK && info.processed !== 'upscale' && 'RTX 4K', info.engine === 'wan' && info.fast && '4-step', info.sigmaPreset && `sigmas: ${info.sigmaPreset}`, scailFlags, info.drivenAudio && 'audio-driven', info.continuedAudio && 'continued sound', info.preservedAudio && 'audio kept', info.endFrame && 'end frame', info.motionVideo && !info.composite && 'motion transfer'].filter(Boolean).join(' · ');
+      const flags = [info.composite && 'side-by-side', info.faceId && 'Face ID', info.processed === 'upscale' && `${info.upscaleEngine === 'seedvr2' ? 'SeedVR2' : 'RTX'} upscale`, info.alphaMatte && 'grayscale alpha matte', info.alphaMatte && info.alphaSegments > 1 && `${info.alphaSegments} overlapping sections`, info.processed === 'interpolate' && 'RIFE pass', info.processed === 'extend' && 'extended', info.h3LongContext && `${info.h3LongContextClips || 2}-clip Long context`, info.smooth && `RIFE ${info.smooth}×`, info.fourK && info.processed !== 'upscale' && 'RTX 4K', info.engine === 'wan' && info.fast && '4-step', info.sigmaPreset && `sigmas: ${info.sigmaPreset}`, scailFlags, info.drivenAudio && 'audio-driven', info.continuedAudio && 'continued sound', info.preservedAudio && 'audio kept', info.endFrame && 'end frame', info.motionVideo && !info.composite && 'motion transfer'].filter(Boolean).join(' · ');
       meta.push(`<b>Playback:</b> ${(info.frames / info.fps).toFixed(1)}s @ ${info.fps}fps${flags ? ' · ' + flags : ''} &nbsp; ${copyableMeta('Seed', info.seed)}`);
       if (info.loras && info.loras.length) meta.push('<b>Video LoRAs:</b> ' + info.loras.map((l) => `${prettyLora(l.name)} (${Number(l.strength).toFixed(2)})`).join(', '));
     } else if (info.seed != null) meta.push(copyableMeta('Seed', info.seed));
@@ -28639,7 +29848,9 @@ function openLightbox(id, mediaSel, options = {}) {
     if (angleItems.length > 1) meta.push(`<b>Camera variation set:</b> ${angleViewLabel(it)} · ${angleItems.length} exports`);
     if (it.refinedPrompt) meta.push(copyableMeta('Enhanced', it.refinedPrompt));
     meta.push(`<b>Size:</b> ${it.width}×${it.height} &nbsp; ${copyableMeta('Seed', it.seed)} &nbsp; <b>Steps:</b> ${it.steps} &nbsp; <b>CFG:</b> ${it.cfg}`);
-    if (it.durationMs) meta.push(`<b>Generated in:</b> ${formatDuration(it.durationMs)}`);
+    if (!it.imageFinishing && it.durationMs) meta.push(`<b>Generated in:</b> ${formatDuration(it.durationMs)}`);
+    meta.push(...imageFinishingDetails(it));
+    if (!selComposite) meta.push(...(window.MixNativePerformance?.imageDetails(it) || []));
     if (it.loras && it.loras.length) meta.push('<b>LoRAs:</b> ' + it.loras.map((l) => `${prettyLora(l.name)} (${Number(l.strength).toFixed(2)})`).join(', '));
     if (it.upscaleInfo) {
       if (it.upscaleInfo.engine === 'ultimate') {
@@ -28898,76 +30109,39 @@ function openLightbox(id, mediaSel, options = {}) {
   }
   if (selVideo) {
     const vinfo = selVideo.info || {};
+    const gif = /\.gif$/i.test(selVideo.file);
     const videoUseItems = [];
-    if (experimentalFeaturesEnabled() && !vinfo.composite) videoUseItems.push({ label: 'Create Gaussian splat', detail: 'Experimental · reconstruct this orbit', icon: 'depth', action: () => openSplatWorkspace(it, selVideo) });
-    if (!vinfo.composite) videoUseItems.push({ label: 'Extend video', detail: 'Continue from its last frame', icon: 'extend', tone: 'video', action: () => openDirectorExtension(it, selVideo) });
-    if (!vinfo.composite) videoUseItems.push({ label: 'Reuse', detail: 'Settings', icon: 'reuse', tone: 'reuse', action: () => reuseVideo(it, selVideo) });
+    if (!gif && experimentalFeaturesEnabled() && !vinfo.composite) videoUseItems.push({ label: 'Create Gaussian splat', detail: 'Experimental · reconstruct this orbit', icon: 'depth', action: () => openSplatWorkspace(it, selVideo) });
+    if (!gif && !nativeBackend()) {
+      if (!vinfo.composite) videoUseItems.push({ label: 'Extend video', detail: 'Continue from its last frame', icon: 'extend', tone: 'video', action: () => openDirectorExtension(it, selVideo) });
+    }
+    if (!vinfo.composite && !isAlphaVideo(selVideo) && vinfo.processed !== 'alpha-export') videoUseItems.push({ label: 'Reuse', detail: 'Settings', icon: 'reuse', tone: 'reuse', action: () => reuseVideo(it, selVideo) });
     // Toggle between the result and the motion video that drove it
-    if (vinfo.driveVideoName && !vinfo.composite) {
-      let showingInput = false;
-      let inputUrl = null;
-      const motionButtonMarkup = (result) => `${actionIconMarkup(result ? 'video' : 'motion')}<span>${result ? 'Result video' : 'Motion input'}</span>`;
-      const btn = mk(motionButtonMarkup(false), '', async () => {
-        const lv = $('#lbVideo');
-        try {
-          if (!showingInput) {
-            btn.innerHTML = '<span class="spin"></span> Loading…';
-            if (!inputUrl) {
-              const r = await fetch('/api/input?name=' + encodeURIComponent(vinfo.driveVideoName));
-              if (!r.ok) throw new Error('Motion video is no longer in the ComfyUI input folder');
-              inputUrl = URL.createObjectURL(await r.blob());
-            }
-            lv.src = inputUrl;
-            lv.play().catch(() => {});
-            showingInput = true;
-            btn.innerHTML = motionButtonMarkup(true);
-          } else {
-            lv.src = '/videos/' + selVideo.file;
-            lv.play().catch(() => {});
-            showingInput = false;
-            btn.innerHTML = motionButtonMarkup(false);
-          }
-        } catch (e) {
-          btn.innerHTML = motionButtonMarkup(false);
-          toast(e.message, true);
-        }
+    if (!gif && vinfo.driveVideoName && !vinfo.composite) {
+      const btn = mk(`${actionIconMarkup('motion')}<span>Motion input</span>`, '', () => {
+        if (lightboxMotionPreview) lightboxMotionPreview.toggle();
+        else attachLightboxMotionPreview(it, selVideo, alphaPair, btn);
       });
     }
-    if (!vinfo.composite) videoUseItems.push({ label: 'Motion input', detail: 'Video tab', icon: 'motion', tone: 'video', action: () => sendVideoAsDrive(it, selVideo) });
+    if (!gif && scailMotionAvailable() && !vinfo.composite) videoUseItems.push({ label: 'Motion input', detail: 'Video tab', icon: 'motion', tone: 'video', action: () => sendVideoAsDrive(it, selVideo) });
     if (videoUseItems.length) mkMenu('Use', '', videoUseItems, { icon: 'result-use', iconOnly: true, ariaLabel: 'Use video', menuTitle: 'Use video', tone: 'video' });
     const processItems = [];
-    if (!vinfo.composite) {
+    if (!vinfo.composite && (!nativeBackend() || nativeVideoUpscaleAvailable())) {
       processItems.push({ label: 'SeedVR2 upscale', detail: 'AI detail restoration · 2×', icon: 'process', action: () => processVideo(it, selVideo, 'upscale', 'seedvr2') });
+    }
+    if ((!nativeBackend() || nativeRtxVideoAvailable()) && !vinfo.composite) {
       processItems.push({ label: 'RTX upscale', detail: 'Fast video super resolution · 2×', icon: 'process', action: () => processVideo(it, selVideo, 'upscale', 'rtx') });
+    }
+    if ((!nativeBackend() || nativeInterpolationAvailable()) && !vinfo.composite && !isAlphaVideo(selVideo)) {
       processItems.push({ label: 'Increase FPS', detail: 'RIFE interpolation', icon: 'process', action: () => processVideo(it, selVideo, 'interpolate') });
     }
-    if (vinfo.engine === 'scail' && vinfo.driveVideoName && !vinfo.composite) {
-      processItems.push({ label: 'Side-by-side', detail: 'Reference and result', icon: 'composite', action: async () => {
-        try {
-          toast('Building side-by-side comparison…');
-          const r = await api('/api/composite', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ id: it.id, videoId: selVideo.id }),
-          });
-          state.activeJobs.add(r.jobId);
-          $('#genLbl').textContent = genLabel();
-          queueRefreshSoon();
-          closeLightbox();
-        } catch (e) { toast(e.message, true); }
-      } });
+    if (!vinfo.composite && (!nativeBackend() || nativeAlphaAvailable()) && !isAlphaVideo(selVideo)) processItems.push({ label: 'Alpha matte', detail: window.MixVideoFinishing?.alphaDetail(videoFinishingCapabilities()) || 'LTX 2.5 Beta', icon: 'process', action: () => processVideo(it, selVideo, 'alpha') });
+    if (videoComparisonAvailable(selVideo)) {
+      processItems.push({ label: 'Side-by-side', detail: 'Motion input and result', icon: 'composite', action: () => createVideoComparison(it, selVideo, true) });
     }
-    if (processItems.length) mkMenu('Process', '', processItems, { icon: 'result-process', iconOnly: true, ariaLabel: 'Process video', menuTitle: 'Process video', tone: 'video' });
-    const videoSaveItems = [
-      { label: 'Save video', detail: 'Original result', icon: 'save', action: () => {
-        mirrorGalleryExport({ id: it.id, asset: 'video', videoId: selVideo.id });
-        const a = document.createElement('a');
-        a.href = '/videos/' + selVideo.file;
-        a.download = generationDownloadStem(it, 'kreastudio') + '_v' + (videos.indexOf(selVideo) + 1) + '.mp4';
-        a.click();
-      } },
-      { label: 'Documentation video', detail: 'Source + settings + result together', icon: 'documentation', action: () => saveDocumentationVideo(it, selVideo) },
-    ];
+    if (!gif && processItems.length) mkMenu('Process', '', processItems, { icon: 'result-process', iconOnly: true, ariaLabel: 'Process video', menuTitle: 'Process video', tone: 'video' });
+    const videoSaveItems = videoSaveMenuItems(it, selVideo);
+    configureAlphaSave(it, selVideo, alphaPair);
     if (!vinfo.composite) mkIcon('result-move', 'Move generation', '', () => openMoveSheet(it), { mobileLabel: 'Move' });
     mkMenu('Save', '', videoSaveItems, { icon: 'result-save', iconOnly: true, compact: true, ariaLabel: 'Save video', menuTitle: 'Save video', tone: 'video' });
     mkIcon('result-delete', 'Move video to trash', 'danger', async () => {
@@ -29024,6 +30198,8 @@ function openLightbox(id, mediaSel, options = {}) {
   if (focusFromExpandedLibrary) startDesktopSharedFocusTransition(options.focusSource);
 }
 function closeLightbox(fromPop) {
+  invalidateAlphaSaveIntent();
+  resetLightboxAlphaPreview();
   resetLibrarySplat();
   const returnFocus = lightboxReturnFocus;
   lightboxReturnFocus = null;
@@ -29042,6 +30218,7 @@ function closeLightbox(fromPop) {
   try { vid.pause(); } catch { /* noop */ }
   vid.removeAttribute('src');
   vid.load();
+  resumeDesktopStageAfterLightbox();
   $('#lbReferenceImg').classList.remove('active');
   $('.lightbox-img-wrap').classList.remove('reference-preview-active');
   $('#lbReferenceImg').hidden = true;
@@ -29060,11 +30237,83 @@ function closeLightbox(fromPop) {
   });
 }
 
-async function processVideo(it, video, kind, upscaleEngine = '') {
+let alphaProcessTarget = null;
+function renderAlphaProcess() {
+  const choice = $('#processAlphaModelChoice');
+  const available = nativeBackend() && videoFinishingCapabilities().alphaModelModes?.includes('int8');
+  choice.hidden = !available;
+  const mode = state.alphaProcessModelMode === 'int8' ? 'int8' : 'configured';
+  choice.querySelector('.alpha-model-options').dataset.mode = mode;
+  choice.querySelectorAll('[data-alpha-model-mode]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.alphaModelMode === mode)));
+  const supported = mode !== 'int8' || available;
+  const readiness = NativeAdapter.readiness(lastMeta?.native, { engine: 'ltx25_alpha', alphaModelMode: mode });
+  $('#alphaProcessStatus').textContent = !supported ? 'INT8 Alpha is unavailable in this setup. Update Mix Studio or use your configured Alpha models.'
+    : readiness.ready ? 'Models ready.' : readiness.message;
+  $('#alphaProcessGo').disabled = !supported || !nativeAlphaAvailable();
+  $('#alphaProcessGo').textContent = readiness.ready ? 'Create alpha matte' : 'Review model setup';
+}
+function openAlphaProcess(item, video, savedMode) {
+  if (!nativeBackend() || !nativeAlphaAvailable() || !item || !video || isAlphaVideo(video)) return;
+  const sheet = $('#alphaProcessSheet');
+  alphaProcessTarget = { itemId: item.id, videoId: video.id, profileId: state.profile?.id, returnFocus: document.activeElement };
+  state.alphaProcessModelMode = (savedMode || state.alphaProcessModelMode) === 'int8' ? 'int8' : 'configured';
+  closeActionMenu(); renderAlphaProcess(); sheet.classList.add('show'); syncSheetScrollLock();
+  sheet.querySelector('[data-close]').focus({ preventScroll: true });
+}
+function closeAlphaProcess() {
+  const target = alphaProcessTarget; alphaProcessTarget = null;
+  $('#alphaProcessSheet').classList.remove('show'); syncSheetScrollLock();
+  if (target?.profileId === state.profile?.id && target.returnFocus?.isConnected) target.returnFocus.focus({ preventScroll: true });
+}
+async function submitAlphaProcess() {
+  const target = alphaProcessTarget;
+  if (!target || !$('#alphaProcessSheet').classList.contains('show')) return;
+  const item = target.profileId === state.profile?.id && state.items.find(entry => entry.id === target.itemId);
+  const video = item?.videos?.find(entry => entry.id === target.videoId);
+  if (!item || !video) { closeAlphaProcess(); return toast('This video is no longer available in the current profile.', true); }
+  const mode = state.alphaProcessModelMode === 'int8' ? 'int8' : 'configured';
+  if (mode === 'int8' && !videoFinishingCapabilities().alphaModelModes?.includes('int8')) { renderAlphaProcess(); return; }
+  saveForm(); closeAlphaProcess();
+  await processVideo(item, video, 'alpha', '', mode);
+}
+$('#processAlphaModelChoice')?.querySelectorAll('[data-alpha-model-mode]').forEach(button => button.addEventListener('click', () => {
+  if (!nativeBackend() || !videoFinishingCapabilities().alphaModelModes?.includes('int8')) return;
+  state.alphaProcessModelMode = button.dataset.alphaModelMode === 'int8' ? 'int8' : 'configured';
+  renderAlphaProcess(); saveForm();
+}));
+$('#alphaProcessGo')?.addEventListener('click', submitAlphaProcess);
+$('#alphaProcessSheet')?.addEventListener('click', event => {
+  if (event.target === $('#alphaProcessSheet') || event.target.closest('[data-close]')) closeAlphaProcess();
+});
+$('#alphaProcessSheet')?.addEventListener('keydown', event => {
+  if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); closeAlphaProcess(); }
+  if (event.key !== 'Tab') return;
+  const controls = [...$('#alphaProcessSheet').querySelectorAll('button')].filter(button => !button.disabled && button.offsetParent !== null);
+  const current = controls.indexOf(document.activeElement);
+  if (!controls.length || (event.shiftKey ? current > 0 : current >= 0 && current < controls.length - 1)) return;
+  event.preventDefault(); controls[event.shiftKey ? controls.length - 1 : 0].focus();
+});
+
+async function processVideo(it, video, kind, upscaleEngine = '', alphaModelMode = '') {
   if (!it || !video) return;
-  const route = kind === 'upscale' ? '/api/video/upscale' : '/api/video/interpolate';
+  if (nativeBackend()) {
+    const alpha = kind === 'alpha';
+    const interpolation = kind === 'interpolate' && nativeInterpolationAvailable() && !isAlphaVideo(video) && !video.info?.transparent;
+    const upscale = kind === 'upscale' && (upscaleEngine === 'rtx' ? nativeRtxVideoAvailable() : upscaleEngine === 'seedvr2' && nativeVideoUpscaleAvailable());
+    if (alpha ? !nativeAlphaAvailable() || isAlphaVideo(video) : !upscale && !interpolation) return toast('This video process is unavailable in this setup.', true);
+    if (alpha && alphaModelMode && !['configured', 'int8'].includes(alphaModelMode)) return toast('Choose configured or INT8 Alpha models.', true);
+    if (alpha && !alphaModelMode && lastMeta?.native?.capabilities?.alphaModelModes?.includes('int8')) return openAlphaProcess(it, video);
+    if (alpha && alphaModelMode === 'int8' && !lastMeta?.native?.capabilities?.alphaModelModes?.includes('int8')) return toast('INT8 Alpha models are unavailable. Choose configured models.', true);
+    const choice = interpolation ? { engine: 'rife' } : alpha ? { engine: 'ltx25_alpha', ...(alphaModelMode === 'int8' ? { alphaModelMode } : {}) } : upscaleEngine === 'seedvr2' ? { engine: 'upscale', method: 'seedvr2' } : null;
+    if (choice && !NativeAdapter.readiness(lastMeta?.native, choice).ready) {
+      closeLightbox();
+      await window.MixNativeModels?.open(choice);
+      return;
+    }
+  }
+  const route = kind === 'alpha' ? '/api/video/alpha' : kind === 'upscale' ? '/api/video/upscale' : '/api/video/interpolate';
   const normalizedUpscaleEngine = upscaleEngine === 'seedvr2' ? 'seedvr2' : 'rtx';
-  const label = kind === 'upscale'
+  const label = kind === 'alpha' ? 'Alpha matte queued' : kind === 'upscale'
     ? `${normalizedUpscaleEngine === 'seedvr2' ? 'SeedVR2' : 'RTX'} video upscale queued`
     : 'Frame interpolation queued';
   const requestKey = `animate:${it.id}`;
@@ -29072,12 +30321,13 @@ async function processVideo(it, video, kind, upscaleEngine = '') {
     setGenerating(true, 'Queued…');
     state.animating.add(it.id);
     state.pendingGalleryRequests.add(requestKey);
-    const res = await api(route, {
+    const res = await generationApi(route, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         id: it.id,
         videoId: video.id,
+        ...(kind === 'alpha' && nativeBackend() && alphaModelMode === 'int8' ? { alphaModelMode } : {}),
         scale: kind === 'upscale' ? 2 : undefined,
         engine: kind === 'upscale' ? normalizedUpscaleEngine : undefined,
         multiplier: kind === 'interpolate' ? 2 : undefined,
@@ -29092,14 +30342,222 @@ async function processVideo(it, video, kind, upscaleEngine = '') {
     state.animating.delete(it.id);
     setGenerating(false);
     toast(e.message, true);
+    if (!nativeBackend() && e.code === 'ltx25_alpha_setup_required' && state.profileIsOwner) {
+      await openInitialSetup({ components: ['ltx25alpha'], message: 'Alpha Gen creates a grayscale matte from a video. Install the BF16 models and accept access to both LTX 2.5 and Alpha Gen on Hugging Face.' });
+    }
   } finally {
     state.pendingGalleryRequests.delete(requestKey);
   }
 }
 
+const transparentSaveRequests = new Map();
+const transparentReadyDownloads = new Map();
+function alphaSaveKey(item, pair, format, quality, gifSize) {
+  return [state.profile?.id || '', item.id, pair.source.id, pair.matte.id, format, format === 'webm' ? quality || 'share' : '', format === 'gif' ? gifSize || 'compact' : ''].join(':');
+}
+function alphaDownloadName(format, quality) {
+  return format === 'gif' ? 'GIF' : format === 'prores' ? 'ProRes' : quality === 'high' ? 'WebM HQ' : 'WebM';
+}
+function alphaDownloadSize(download) {
+  const bytes = Number(download?.bytes);
+  return Number.isFinite(bytes) && bytes > 0 ? ` · ${bytes >= 1000000 ? (bytes / 1000000).toFixed(1) + ' MB' : Math.max(1, Math.round(bytes / 1000)) + ' KB'}` : '';
+}
+function readyAlphaDownload(item, pair, format, quality, gifSize) {
+  return transparentReadyDownloads.get(alphaSaveKey(item, pair, format, quality, gifSize))?.download || null;
+}
+function currentAlphaSaveSelection(record) {
+  const item = state.currentItem, media = state.currentMedia;
+  if (state.profile?.id !== record.profileId || item?.id !== record.item.id || media?.type !== 'video'
+    || !$('#lightbox')?.classList.contains('show')) return null;
+  const motion = lightboxMotionPreview?.state?.();
+  if (motion?.input || motion?.loading) return null;
+  const selected = item.videos?.find(video => video.id === media.id);
+  const pair = selected && window.MixAlphaPreview?.pair(item, selected);
+  if (pair?.source.id !== record.pair.source.id || pair?.matte.id !== record.pair.matte.id) return null;
+  return { item, selected, pair };
+}
+function refreshAlphaSaveControl(record) {
+  const selection = currentAlphaSaveSelection(record);
+  if (!selection) return;
+  configureAlphaSave(selection.item, selection.selected, selection.pair);
+  const button = $('#lbAlphaSave');
+  const pending = [...transparentSaveRequests.values()].find(entry => entry.profileId === record.profileId && entry.item.id === record.item.id
+    && entry.pair.source.id === record.pair.source.id && entry.pair.matte.id === record.pair.matte.id);
+  if (pending) {
+    button.hidden = false; button.disabled = true; button.textContent = `Preparing ${alphaDownloadName(pending.format, pending.quality)}…`;
+  } else if (record.download) {
+    button.hidden = false; button.disabled = false;
+    button.textContent = `Save ${alphaDownloadName(record.format, record.quality)}${alphaDownloadSize(record.download)}`;
+    button.onclick = () => requestAlphaDownload(record);
+  }
+}
+function renderAlphaSaveProgress(data) {
+  const record = [...transparentSaveRequests.values()].find(entry => entry.jobId === data.jobId && entry.profileId === state.profile?.id);
+  if (!record || !currentAlphaSaveSelection(record)) return;
+  const value = Number(data.value), max = Number(data.max);
+  const progress = max > 0 && Number.isFinite(value) ? ` · ${Math.max(0, Math.min(100, Math.round(value / max * 100)))}%` : '';
+  $('#lbAlphaSave').textContent = `Preparing ${alphaDownloadName(record.format, record.quality)}${progress}…`;
+}
+function invalidateAlphaSaveIntent() {
+  // Preparation may continue after closing the viewer; it never starts a download itself.
+  for (const record of transparentSaveRequests.values()) record.dismissed = true;
+}
+function finishAlphaSaveTracking(record) {
+  transparentSaveRequests.delete(record.key);
+  if (record.profileId !== state.profile?.id) return;
+  if (record.jobId) {
+    state.activeJobs.delete(record.jobId); state.activeJobSequences?.delete(record.jobId);
+    if (state.queueProgress) delete state.queueProgress[record.jobId];
+    progressEta.clear(record.jobId); nativeTimingTicker.forget(record.jobId);
+  }
+  if (!state.activeJobs.size) setGenerating(false);
+  refreshAlphaSaveControl(record); queueRefreshSoon();
+}
+function failAlphaSaveJob(jobId) {
+  for (const record of transparentSaveRequests.values()) if (record.jobId === jobId) finishAlphaSaveTracking(record);
+}
+async function reconcileAlphaSaveRequests(queue) {
+  if (queue?.ok !== true) return;
+  const profileId = state.profile?.id;
+  if (!profileId || (queue.profileId && queue.profileId !== profileId)) return;
+  const active = new Set(['preparing', 'running', 'pending', 'finalizing'].flatMap(key => (queue[key] || []).map(job => job.jobId)));
+  const now = Date.now();
+  const records = [...transparentSaveRequests.values()].filter(record => record.profileId === profileId && record.jobId
+    && !active.has(record.jobId) && !record.recovery && (!record.recoveryAt || now - record.recoveryAt >= 5000)).slice(0, 8);
+  await Promise.all(records.map(record => {
+    record.recoveryAt = now;
+    const jobId = record.jobId;
+    record.recovery = (async () => {
+      try {
+        const result = await api('/api/video/export-alpha/status?jobId=' + encodeURIComponent(jobId));
+        if (state.profile?.id !== profileId || transparentSaveRequests.get(record.key) !== record || record.jobId !== jobId) return;
+        if (result.profileId !== profileId || result.jobId !== jobId) return;
+        if (result.state === 'ready') completeAlphaSave(record, result.download);
+        else if (result.state === 'unavailable') {
+          finishAlphaSaveTracking(record);
+          toast('The prepared download is unavailable. Choose Save to try again.', true);
+        }
+        // A changed queue or a network failure is not completion evidence.
+      } catch { /* Keep this intent for a later authorized status check. */ }
+      finally { record.recovery = null; }
+    })();
+    return record.recovery;
+  }));
+}
+function validAlphaDownload(record, download) {
+  const format = { prores: ['mov', 'video/quicktime'], webm: ['webm', 'video/webm'], gif: ['gif', 'image/gif'] }[download?.format];
+  return !!format && download.itemId === record.item.id && download.sourceVideoId === record.pair.source.id
+    && download.alphaMatteId === record.pair.matte.id && download.format === record.format
+    && (record.format !== 'webm' || download.quality === record.quality)
+    && (record.format !== 'gif' || download.gifSize === record.gifSize)
+    && typeof download.id === 'string' && typeof download.url === 'string'
+    && download.url === '/api/video/export-alpha/download?id=' + encodeURIComponent(record.item.id) + '&downloadId=' + encodeURIComponent(download.id)
+    && download.mimeType === format[1] && String(download.filename || '').toLowerCase().endsWith('.' + format[0]);
+}
+function saveAlphaDownload(download) {
+  const link = document.createElement('a');
+  link.href = download.url; link.type = download.mimeType; link.download = download.filename;
+  document.body.appendChild(link); link.click(); link.remove();
+}
+async function requestAlphaDownload(record) {
+  if (record.profileId !== state.profile?.id || !record.download) return;
+  try {
+    const result = await api('/api/video/export-alpha?id=' + encodeURIComponent(record.item.id) + '&downloadId=' + encodeURIComponent(record.download.id));
+    const download = result.download || result;
+    if (record.profileId !== state.profile?.id) return;
+    if (!validAlphaDownload(record, download)) throw new Error('The prepared download was not valid. Choose Save again.');
+    saveAlphaDownload(download);
+  } catch (error) { if (state.profile?.id === record.profileId) toast(error.message, true); }
+}
+function completeAlphaSave(record, download, direct = false) {
+  const sameProfile = record.profileId === state.profile?.id;
+  finishAlphaSaveTracking(record);
+  if (!sameProfile) return;
+  if (!validAlphaDownload(record, download)) throw new Error('The prepared download was not valid. Choose Save again.');
+  record.download = download; transparentReadyDownloads.set(record.key, record);
+  // Never retain old profiles' prepared metadata or grow this view cache without a bound.
+  for (const [key, entry] of transparentReadyDownloads) if (entry.profileId !== state.profile?.id) transparentReadyDownloads.delete(key);
+  while (transparentReadyDownloads.size > 40) transparentReadyDownloads.delete(transparentReadyDownloads.keys().next().value);
+  refreshAlphaSaveControl(record);
+  const name = alphaDownloadName(record.format, record.quality);
+  $('#liveStatusText').textContent = `Save ${name}${alphaDownloadSize(download)} · ready`;
+  const save = () => requestAlphaDownload(record);
+  $('#liveStatusText').onclick = save; $('#livePreviewImg').onclick = save;
+  if (direct && !record.dismissed && document.visibilityState !== 'hidden') saveAlphaDownload(download);
+  else toast(`${name}${alphaDownloadSize(download)} ready. Tap Save to choose where to keep it.`);
+}
+async function handleAlphaSaveReady(data) {
+  if (data.profileId !== state.profile?.id) return;
+  const record = [...transparentSaveRequests.values()].find(entry => entry.jobId === data.jobId && entry.item.id === data.itemId);
+  if (!record) {
+    for (const entry of transparentSaveRequests.values()) if (!entry.jobId && entry.item.id === data.itemId) {
+      if (!entry.earlyCompletions) entry.earlyCompletions = new Map();
+      if (entry.earlyCompletions.size < 16) entry.earlyCompletions.set(data.jobId, data);
+    }
+    return;
+  }
+  try {
+    const result = await api('/api/video/export-alpha?id=' + encodeURIComponent(data.itemId) + '&downloadId=' + encodeURIComponent(data.downloadId));
+    if (record.profileId === state.profile?.id) completeAlphaSave(record, result.download || result);
+    else transparentSaveRequests.delete(record.key);
+  } catch (error) { finishAlphaSaveTracking(record); if (record.profileId === state.profile?.id) toast(error.message, true); }
+}
+async function exportAlphaVideo(item, pair, format, quality, gifSize) {
+  gifSize = format === 'gif' ? gifSize === 'original' ? 'original' : 'compact' : undefined;
+  quality = format === 'webm' ? quality === 'high' ? 'high' : 'share' : undefined;
+  const existing = window.MixVideoFinishing?.existingAlphaExport(item, pair, format, quality, gifSize);
+  if (existing) { saveGalleryVideo(item, existing); return; }
+  if (!pair) return;
+  const key = alphaSaveKey(item, pair, format, quality, gifSize);
+  const ready = transparentReadyDownloads.get(key);
+  if (ready) { await requestAlphaDownload(ready); return; }
+  if (videoFinishingCapabilities().alphaVideoExport?.[format] !== true) return;
+  const unavailable = format === 'gif' ? window.MixVideoFinishing?.gifExportError(pair, videoFinishingCapabilities()) : '';
+  if (unavailable) return toast(unavailable, true);
+  if (transparentSaveRequests.has(key)) return;
+  const record = { key, item, pair, format, quality, gifSize, profileId: state.profile?.id, dismissed: false, jobId: null };
+  transparentSaveRequests.set(key, record); refreshAlphaSaveControl(record);
+  try {
+    const result = await api('/api/video/export-alpha', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: item.id, videoId: pair.matte.id, sourceVideoId: pair.source.id, format, ...(quality ? { quality } : {}), ...(gifSize ? { gifSize } : {}) }) });
+    if (record.profileId !== state.profile?.id) { transparentSaveRequests.delete(key); return; }
+    if (result.download) { completeAlphaSave(record, result.download, true); return; }
+    record.jobId = result.jobId;
+    state.activeJobs.add(result.jobId); setGenerating(true, 'Preparing transparent download…');
+    $('#genLbl').textContent = genLabel(); queueRefreshSoon();
+    toast(`Preparing ${alphaDownloadName(format, quality)}. Its size will appear when ready.`);
+    const earlyCompletion = record.earlyCompletions?.get(record.jobId);
+    record.earlyCompletions = null;
+    if (earlyCompletion) await handleAlphaSaveReady(earlyCompletion);
+  } catch (error) { finishAlphaSaveTracking(record); if (record.profileId === state.profile?.id) toast(error.message, true); }
+}
+window.addEventListener('pagehide', () => { invalidateAlphaSaveIntent(); transparentSaveRequests.clear(); transparentReadyDownloads.clear(); });
+
 /* ------------------------------------------------------------------ */
 /* Animate (LTX 2.3 image-to-video)                                    */
 /* ------------------------------------------------------------------ */
+
+function applyNativeAnimateControls() {
+  if (!nativeBackend()) return;
+  if (!['h3', 'ltx25', 'eros', 'wan'].includes(state.animEngine)) state.animEngine = 'h3';
+  markEngineRow('animEngineRow', state.animEngine);
+  $('#animSigmaRow').hidden = state.animEngine !== 'eros';
+  for (const id of ['anim4k', 'animFreeField']) $('#' + id).hidden = true;
+  $('#anim4k').classList.remove('active');
+  $('#animAuto').hidden = !NativeAdapter.promptAvailable(lastMeta?.native, 'autoMotion');
+  $('#animEnhance').hidden = !NativeAdapter.promptAvailable(lastMeta?.native, 'enhance');
+  if ($('#animEnhance').hidden) $('#animEnhance').classList.remove('active');
+  else if (lastMeta?.native?.promptAi?.builtIn === true && lastMeta.native.promptAi.configured !== true && !$('#animEnhance').dataset.builtInOff) {
+    // The built-in encoder adds about a minute, so Enhance starts off here and stays a choice.
+    $('#animEnhance').classList.remove('active'); $('#animEnhance').dataset.builtInOff = '1';
+  }
+  $('#animQuality').hidden = ['h3', 'eros'].includes(state.animEngine);
+  if (['h3', 'eros'].includes(state.animEngine)) $('#animQuality').classList.remove('active');
+  $('#animAudioChip').hidden = !['ltx25', 'eros'].includes(state.animEngine);
+  $('#animAudioTrim').hidden = !['ltx25', 'eros'].includes(state.animEngine) || !state.animAudio;
+  $('#animEndChip').hidden = state.animEngine === 'wan' || !!state.animEnd;
+  $('#animEndThumb').hidden = state.animEngine === 'wan' || !state.animEnd;
+}
 
 function openAnimateSheet(it, selVideo) {
   state.animateTarget = it;
@@ -29115,6 +30573,8 @@ function openAnimateSheet(it, selVideo) {
   $('#animAudioTrim').hidden = true;
   syncAnimateDurationLimit();
   $('#animateSheet').classList.add('show');
+  applyNativeAnimateControls();
+  renderVideoFinishing();
 }
 $('#animDur').addEventListener('input', syncAnimateDurationLimit);
 $('#animFree').addEventListener('input', () => { $('#animFreeVal').textContent = $('#animFree').value; });
@@ -29243,8 +30703,10 @@ $('#animUsePrompt').addEventListener('click', () => {
   $('#animPrompt').value = it.refinedPrompt || it.prompt || '';
 });
 $('#animAuto').addEventListener('click', async () => {
+  if (nativeBackend() && !NativeAdapter.promptAvailable(lastMeta?.native, 'autoMotion')) return;
   const it = state.animateTarget;
   if (!it) return;
+  const profileId = state.profile?.id, providerKey = JSON.stringify(lastMeta?.native?.promptAi || {});
   const btn = $('#animAuto');
   btn.disabled = true;
   btn.innerHTML = '<span class="spin"></span> Looking at image…';
@@ -29254,6 +30716,7 @@ $('#animAuto').addEventListener('click', async () => {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ id: it.id }),
     });
+    if (state.animateTarget?.id !== it.id || state.profile?.id !== profileId || providerKey !== JSON.stringify(lastMeta?.native?.promptAi || {})) return;
     $('#animPrompt').value = r.prompt;
   } catch (e) { if (!isJobCancellation(e)) toast(e.message, true); }
   btn.disabled = false;
@@ -29263,10 +30726,18 @@ $('#anim4k').addEventListener('click', () => $('#anim4k').classList.toggle('acti
 $('#animateGo').addEventListener('click', async () => {
   const it = state.animateTarget;
   if (!it) return;
+  applyNativeAnimateControls();
+  const nativeChoice = { engine: state.animEngine, mode: state.animEngine === 'wan' ? 'i2v' : 'frames', turbo: false,
+    quality: $('#animQuality').classList.contains('active') ? 'quality' : 'fast' };
+  if (nativeBackend() && !NativeAdapter.readiness(lastMeta?.native, nativeChoice).ready) {
+    $('#animateSheet').classList.remove('show');
+    await window.MixNativeModels?.open(nativeChoice);
+    return;
+  }
   const prompt = $('#animPrompt').value.trim();
   if (!prompt) return toast('Describe the motion first', true);
   let animAudioName;
-  if (state.animAudio && state.animEngine !== 'wan') {
+  if (state.animAudio && state.animEngine !== 'wan' && (!nativeBackend() || ['ltx25', 'eros'].includes(state.animEngine))) {
     try { animAudioName = await ensureAudioUploaded(state.animAudio); }
     catch (e) { return toast('Audio upload failed: ' + e.message, true); }
   }
@@ -29278,11 +30749,13 @@ $('#animateGo').addEventListener('click', async () => {
     enhance: $('#animEnhance').classList.contains('active'),
     fourK: $('#anim4k').classList.contains('active'),
     fast: !$('#animQuality').classList.contains('active'),
+    videoFinishing: videoFinishingRequestValue(true),
     motionFreedom: Number($('#animFree').value),
     sigmaPreset: state.animSigma,
     audioName: animAudioName,
-    endImageName: state.animEnd ? state.animEnd.name : undefined,
+    endImageName: state.animEnd && !(nativeBackend() && state.animEngine === 'wan') ? state.animEnd.name : undefined,
   };
+  if (!(await ensureVideoFinishing({ ...body, fromGallery: true, width: it.width, height: it.height }))) return;
   $('#animateSheet').classList.remove('show');
   const requestKey = `animate:${it.id}`;
   try {
@@ -29290,7 +30763,7 @@ $('#animateGo').addEventListener('click', async () => {
     state.pendingGalleryRequests.add(requestKey);
     renderGrid();
     if (state.currentItem && state.currentItem.id === it.id) openLightbox(it.id);
-    await api('/api/animate', {
+    await nativeGenerationRequest('/api/animate', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
@@ -29336,26 +30809,71 @@ document.addEventListener('keydown', (event) => {
 (() => {
   const wrap = document.querySelector('.lightbox-img-wrap');
   const preview = $('#lbSwipePreview');
+  // Move every rendered surface together, including the alpha canvas and references.
+  const mediaLayer = $('#lbMediaLayer');
   let swipe = null;
   let animationToken = 0;
   let pendingNavigationItem = null;
+  let releaseTapTimer = null;
+  let handoffCleanup = null;
 
-  const currentMedia = () => ($('#lbVideo').hidden ? $('#lbImg') : $('#lbVideo'));
+  function suppressSwipeTap(delay = null) {
+    clearTimeout(releaseTapTimer);
+    releaseTapTimer = null;
+    lightboxSwipeSuppressTap = true;
+    if (delay != null) releaseTapTimer = setTimeout(() => {
+      releaseTapTimer = null;
+      if (!swipe) lightboxSwipeSuppressTap = false;
+    }, delay);
+  }
 
   function clearSwipeVisuals() {
+    const moved = swipe?.locked || wrap.classList.contains('is-settling');
     animationToken += 1;
-    [$('#lbImg'), $('#lbVideo'), preview].forEach((element) => {
+    handoffCleanup?.(); handoffCleanup = null;
+    [mediaLayer, preview].forEach((element) => {
       element.getAnimations().forEach((animation) => animation.cancel());
       element.style.transform = '';
       element.style.opacity = '';
     });
     preview.hidden = true;
     preview.removeAttribute('src');
-    wrap.classList.remove('is-swiping', 'is-settling');
+    wrap.classList.remove('is-swiping', 'is-settling', 'is-handoff');
     swipe = null;
     pendingNavigationItem = null;
+    if (moved) suppressSwipeTap(80);
+    else {
+      clearTimeout(releaseTapTimer); releaseTapTimer = null;
+      lightboxSwipeSuppressTap = false;
+    }
   }
   resetLightboxSwipeVisuals = clearSwipeVisuals;
+
+  function openSwipeDestination(item, poster) {
+    openFocusedGalleryItem(item);
+    if (!poster || state.currentItem?.id !== item.id) return;
+    // Keep the arriving poster in place until the destination has decoded. This
+    // avoids flashing the outgoing image while Android loads the new media.
+    preview.src = poster; preview.hidden = false;
+    preview.style.transform = 'translate3d(0px, 0, 0)';
+    wrap.classList.add('is-handoff');
+    const token = ++animationToken;
+    const media = $('#lbVideo').hidden ? $('#lbImg') : $('#lbVideo');
+    const event = media.tagName === 'VIDEO' ? 'loadeddata' : 'load';
+    let timer;
+    const release = () => {
+      if (token !== animationToken) return;
+      handoffCleanup?.(); handoffCleanup = null;
+      preview.hidden = true; preview.removeAttribute('src');
+      wrap.classList.remove('is-handoff');
+    };
+    const ready = () => requestAnimationFrame(() => requestAnimationFrame(release));
+    handoffCleanup = () => { clearTimeout(timer); media.removeEventListener(event, ready); media.removeEventListener('error', release); };
+    media.addEventListener(event, ready, { once: true });
+    media.addEventListener('error', release, { once: true });
+    timer = setTimeout(release, 3000);
+    if (media.tagName === 'VIDEO' ? media.readyState >= 2 : media.complete && media.naturalWidth > 0) ready();
+  }
 
   function setSwipeNeighbor(direction) {
     if (!swipe || swipe.direction === direction) return;
@@ -29375,16 +30893,11 @@ document.addEventListener('keydown', (event) => {
     const width = Math.max(1, wrap.clientWidth);
     const direction = rawDx < 0 ? 1 : -1;
     setSwipeNeighbor(direction);
-    const dx = swipe.neighbor ? rawDx : rawDx * 0.22;
-    const progress = Math.min(1, Math.abs(dx) / width);
+    const dx = swipe.neighbor ? Math.max(-width, Math.min(width, rawDx)) : rawDx * 0.22;
     const side = direction > 0 ? width : -width;
     swipe.dx = dx;
-    swipe.current.style.transform = `translate3d(${dx}px, 0, 0) scale(${1 - progress * 0.018})`;
-    swipe.current.style.opacity = String(1 - progress * 0.22);
-    if (swipe.neighbor) {
-      preview.style.transform = `translate3d(${side + dx}px, 0, 0) scale(${0.985 + progress * 0.015})`;
-      preview.style.opacity = String(0.46 + progress * 0.54);
-    }
+    swipe.current.style.transform = `translate3d(${dx}px, 0, 0)`;
+    if (swipe.neighbor) preview.style.transform = `translate3d(${side + dx}px, 0, 0)`;
     wrap.classList.add('is-swiping');
   }
 
@@ -29394,102 +30907,92 @@ document.addEventListener('keydown', (event) => {
     const width = Math.max(1, wrap.clientWidth);
     const side = currentSwipe.direction > 0 ? width : -width;
     const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    const duration = reduced ? 1 : (commit ? 210 : 260);
-    const easing = commit ? 'cubic-bezier(.2,.78,.22,1)' : 'cubic-bezier(.18,.82,.22,1)';
+    const duration = reduced ? 1 : (commit ? 210 : 240);
+    const easing = 'cubic-bezier(.2,.78,.22,1)';
     const token = ++animationToken;
+    const poster = preview.getAttribute('src');
     if (commit && currentSwipe.neighbor) pendingNavigationItem = currentSwipe.neighbor;
     wrap.classList.add('is-settling');
     const animations = [currentSwipe.current.animate([
-      { transform: currentSwipe.current.style.transform || 'translate3d(0,0,0)', opacity: currentSwipe.current.style.opacity || 1 },
-      { transform: `translate3d(${commit ? -side : 0}px,0,0) scale(${commit ? 0.98 : 1})`, opacity: commit ? 0.18 : 1 },
+      { transform: currentSwipe.current.style.transform || 'translate3d(0,0,0)' },
+      { transform: `translate3d(${commit ? -side : 0}px, 0, 0)` },
     ], { duration, easing, fill: 'forwards' })];
-    if (currentSwipe.neighbor) {
-      animations.push(preview.animate([
-        { transform: preview.style.transform, opacity: preview.style.opacity || 0.46 },
-        { transform: `translate3d(${commit ? 0 : side}px,0,0) scale(${commit ? 1 : 0.985})`, opacity: commit ? 1 : 0.46 },
-      ], { duration, easing, fill: 'forwards' }));
-    }
+    if (currentSwipe.neighbor) animations.push(preview.animate([
+      { transform: preview.style.transform },
+      { transform: `translate3d(${commit ? 0 : side}px, 0, 0)` },
+    ], { duration, easing, fill: 'forwards' }));
     Promise.all(animations.map((animation) => animation.finished.catch(() => null))).then(() => {
       if (token !== animationToken) return;
       const next = commit ? currentSwipe.neighbor : null;
       clearSwipeVisuals();
-      if (next) openFocusedGalleryItem(next);
-      setTimeout(() => { lightboxSwipeSuppressTap = false; }, commit ? 280 : 80);
+      if (next) openSwipeDestination(next, poster);
+      suppressSwipeTap(commit ? 280 : 80);
     });
   }
 
   wrap.addEventListener('touchstart', (e) => {
-    if (e.touches.length !== 1) return;
-    if (lightboxZoomState.active && e.target === $('#lbImg')) return;
-    if (e.target.tagName === 'VIDEO') {
-      // allow swiping on the video body, but not over the control bar
+    if (e.touches.length !== 1) { clearSwipeVisuals(); return; }
+    if (lightboxZoomState.active) return;
+    if (e.target.closest?.('button, input, select, textarea, a, [role="slider"], iframe')) return;
+    if (e.target.tagName === 'VIDEO' && e.target.controls) {
       const r = e.target.getBoundingClientRect();
       if (e.touches[0].clientY > r.bottom - 72) return;
     }
-    // A committed swipe owns its destination immediately, before the settle
-    // animation or image decode completes. Sync to that destination before a
-    // rapid follow-up gesture so it advances again instead of starting over.
+    // A rapid follow-up starts from the already committed destination, while
+    // obsolete animation callbacks cannot navigate or release the new gesture.
     const pending = pendingNavigationItem;
     if (pending) openFocusedGalleryItem(pending);
     else clearSwipeVisuals();
+    clearTimeout(releaseTapTimer); releaseTapTimer = null;
+    lightboxSwipeSuppressTap = false;
     const t = e.touches[0];
     const now = performance.now();
     swipe = {
-      x0: t.clientX,
-      y0: t.clientY,
-      t0: now,
-      lastX: t.clientX,
-      lastTime: now,
-      velocityX: 0,
-      dx: 0,
-      direction: 0,
-      neighbor: null,
-      current: currentMedia(),
-      locked: false,
+      identifier: t.identifier, x0: t.clientX, y0: t.clientY, t0: now,
+      lastX: t.clientX, lastTime: now, velocityX: 0, dx: 0,
+      direction: 0, neighbor: null, current: mediaLayer, locked: false,
     };
   }, { passive: true });
 
   wrap.addEventListener('touchmove', (e) => {
-    if (!swipe || e.touches.length !== 1) return;
-    const t = e.touches[0];
+    if (!swipe) return;
+    if (e.touches.length !== 1) { clearSwipeVisuals(); return; }
+    const t = Array.from(e.touches).find(touch => touch.identifier === swipe.identifier);
+    if (!t) { clearSwipeVisuals(); return; }
     const dx = t.clientX - swipe.x0;
     const dy = t.clientY - swipe.y0;
     if (!swipe.locked) {
-      if (Math.hypot(dx, dy) < 8) return;
-      if (Math.abs(dy) > Math.abs(dx) * 0.82) {
-        clearSwipeVisuals();
-        return;
-      }
+      if (Math.hypot(dx, dy) < 10) return;
+      if (Math.abs(dy) > Math.abs(dx) * 1.25) { clearSwipeVisuals(); return; }
+      if (Math.abs(dx) < Math.abs(dy)) return;
       swipe.locked = true;
-      lightboxSwipeSuppressTap = true;
+      clearLightboxTap();
+      suppressSwipeTap();
     }
-    e.preventDefault();
+    if (e.cancelable !== false) e.preventDefault();
     const now = performance.now();
-    const elapsed = Math.max(1, now - swipe.lastTime);
-    swipe.velocityX = (t.clientX - swipe.lastX) / elapsed;
-    swipe.lastX = t.clientX;
-    swipe.lastTime = now;
+    swipe.velocityX = (t.clientX - swipe.lastX) / Math.max(1, now - swipe.lastTime);
+    swipe.lastX = t.clientX; swipe.lastTime = now;
     renderLightboxSwipe(dx);
   }, { passive: false });
 
   wrap.addEventListener('touchend', (e) => {
     if (!swipe) return;
-    const t = e.changedTouches[0];
+    const t = Array.from(e.changedTouches).find(touch => touch.identifier === swipe.identifier);
+    if (!t) return;
+    if (!swipe.locked) { clearSwipeVisuals(); return; }
     const rawDx = t.clientX - swipe.x0;
-    if (!swipe.locked) {
-      clearSwipeVisuals();
-      return;
-    }
     renderLightboxSwipe(rawDx);
-    const velocity = Math.abs(swipe.velocityX) > 0.05
-      ? swipe.velocityX
-      : rawDx / Math.max(1, performance.now() - swipe.t0);
-    const commit = !!swipe.neighbor
-      && (Math.abs(rawDx) >= wrap.clientWidth * 0.2 || Math.abs(velocity) >= 0.48);
+    const velocity = performance.now() - swipe.lastTime <= 120 ? swipe.velocityX : 0;
+    const flick = Math.abs(rawDx) >= 16 && Math.abs(velocity) >= 0.48 && Math.sign(velocity) === Math.sign(rawDx);
+    const commit = !!swipe.neighbor && (Math.abs(rawDx) >= wrap.clientWidth * 0.2 || flick);
     if (!swipe.neighbor) toast(rawDx < 0 ? 'Last item' : 'Newest item');
     finishLightboxSwipe(commit);
   }, { passive: true });
-  wrap.addEventListener('touchcancel', () => finishLightboxSwipe(false), { passive: true });
+  wrap.addEventListener('touchcancel', () => {
+    if (swipe?.locked) finishLightboxSwipe(false);
+    else clearSwipeVisuals();
+  }, { passive: true });
 })();
 
 function restoredLoraList(loras) {
@@ -29552,8 +31055,9 @@ async function restoreEditReference(name, item, index) {
 
 async function restoreEditReferences(item) {
   const isCurrent = typeof arguments[1] === 'function' ? arguments[1] : () => true;
-  const names = Array.isArray(item.refImages) ? item.refImages.filter(Boolean).slice(0, 3) : [];
-  const refs = [null, null, null];
+  const capacity = item.editEngine === 'qwen21' || item.nativeParams?.engine === 'qwen21' ? 10 : 3;
+  const names = Array.isArray(item.refImages) ? item.refImages.filter(Boolean).slice(0, capacity) : [];
+  const refs = Array(capacity).fill(null);
   const missing = [];
   for (let index = 0; index < names.length; index += 1) {
     try {
@@ -29625,6 +31129,16 @@ function reuseRequestCurrent(options = {}) {
 }
 
 async function reuseItem(it, useEnhanced) {
+  if (nativeBackend() && it.nativeParams?.engine === 'upscale') {
+    const params = it.nativeParams;
+    const source = state.items.find((entry) => entry.id === it.sourceItemId) || it;
+    $$('#upEngineChips .chip').forEach((chip) => chip.classList.toggle('active', chip.dataset.engine === params.method));
+    $$('#upScaleChips .chip').forEach((chip) => chip.classList.toggle('active', Number(chip.dataset.scale) === Number(params.scale)));
+    openUpscaleSheet(source);
+    if ($('#upSeedInput')) $('#upSeedInput').value = params.seed == null ? '' : String(params.seed);
+    return;
+  }
+  if (nativeBackend()) { it = NativeAdapter.reusableItem(it); state.krea2Turbo = it.krea2Turbo !== false; }
   const options = arguments[2] || {};
   // Enhanced generations: ask whether to reuse the enhanced text directly
   // (skips re-running the LLM) or the original prompt with enhance on.
@@ -29681,10 +31195,7 @@ async function reuseItem(it, useEnhanced) {
       on: savedRawTurboLora.on !== false,
       managed: 'krea2-raw-turbo',
     } : null;
-    state.createUpscaleEnabled = !!it.postUpscale;
-    state.createUpscaleResolution = [1440, 2160, 3840].includes(Number(it.postUpscale?.resolution)) ? Number(it.postUpscale.resolution) : 2160;
-    state.createUpscaleProfile = it.postUpscale?.profile === 'balanced' ? 'balanced' : 'sharp';
-    state.createUpscaleNoise = ['off', 'low', 'medium'].includes(it.postUpscale?.noise) ? it.postUpscale.noise : 'low';
+    restoreImageFinishSettings('create', it);
   }
   state.activeRegionId = state.regions[0] ? state.regions[0].id : null;
   if (!restoringEdit) state.imageEngine = it.imageEngine === 'qwen21' ? 'qwen21' : 'krea2';
@@ -29722,10 +31233,7 @@ async function reuseItem(it, useEnhanced) {
       ? nearestResolutionMegapixels(state.editWidth, state.editHeight)
       : 1;
     state.editAspect = restoredEditAspect(state.editWidth, state.editHeight);
-    state.editUpscaleEnabled = !!it.postUpscale;
-    state.editUpscaleResolution = [1440, 2160, 3840].includes(Number(it.postUpscale?.resolution)) ? Number(it.postUpscale.resolution) : 2160;
-    state.editUpscaleProfile = it.postUpscale?.profile === 'balanced' ? 'balanced' : 'sharp';
-    state.editUpscaleNoise = ['off', 'low', 'medium'].includes(it.postUpscale?.noise) ? it.postUpscale.noise : 'low';
+    restoreImageFinishSettings('edit', it);
     const angle = it.angleView && typeof it.angleView === 'object' ? it.angleView : null;
     state.qwenAngles = angle && QWEN_ANGLE_IDS.has(angle.view) ? [angle.view] : [];
     state.qwenAngleElevations = angle && QWEN_ANGLE_ELEVATIONS.some((option) => option.id === angle.elevation)
@@ -29768,7 +31276,7 @@ async function reuseItem(it, useEnhanced) {
     if (!options.silent) toast('Restoring settings and reference images…');
     missing = await restoreEditReferences(it, () => reuseRequestCurrent(options));
     if (!reuseRequestCurrent(options)) return;
-    if (it.maskImageName && !(await restoreKreaMask(it, () => reuseRequestCurrent(options)))) missing.push('fill mask');
+    if (it.maskImageName && (!nativeBackend() || supportsCurrentEditMask()) && !(await restoreKreaMask(it, () => reuseRequestCurrent(options)))) missing.push('fill mask');
     if (!reuseRequestCurrent(options)) return;
     renderRefs();
   } else if (restoredRegions.length) {
@@ -29807,8 +31315,18 @@ async function reuseItem(it, useEnhanced) {
    input asset (source image, audio, end frame, motion video) in the
    Video tab. Assets are pulled back from ComfyUI's input dir. */
 async function reuseVideo(it, v) {
+  if (isAlphaVideo(v) || v.info?.processed === 'alpha-export') {
+    if (nativeBackend() && isAlphaVideo(v) && !arguments[2]?.silent) {
+      const source = it.videos?.find(video => video.id === (v.info?.parentVideoId || v.info?.sourceVideoId));
+      if (source) return openAlphaProcess(it, source, v.info?.alphaModelMode || v.info?.nativeParams?.alphaModelMode || 'configured');
+    }
+    if (!arguments[2]?.silent) toast('This is an alpha matte. Select its source video and choose Process → Alpha matte to make another.');
+    return;
+  }
+  if (nativeBackend()) v = NativeAdapter.reusableVideo(it, v);
   const options = arguments[2] || {};
   const info = v.info || {};
+  state.videoFinishing = window.MixVideoFinishing?.normalize(info.videoFinishing || info.nativeParams?.videoFinishing) || { alphaMatte: false, upscale: 'none' };
   const engine = ['ltx25', 'h3', 'wan', 'wan-animate2', 'eros', 'scail', 'ltx-edit'].includes(info.engine) ? info.engine : 'ltx';
   const savedH3MatchSource = engine === 'h3' && typeof info.h3MatchSource === 'boolean'
     ? info.h3MatchSource
@@ -29955,7 +31473,7 @@ async function reuseVideo(it, v) {
   }
   const dur = $('#vidDur');
   const secs = Number(info.seconds) || (info.frames && info.fps ? Math.round(info.frames / info.fps) : 5);
-  dur.value = Math.max(1, Math.min(Number(dur.max) || 15, secs));
+  dur.value = Math.max(videoDurationMin(engine), Math.min(Number(dur.max) || 15, secs));
   updateVideoTuningSummary();
 
   // LoRAs
@@ -30018,11 +31536,16 @@ async function reuseVideo(it, v) {
             kind: kind.slice(0, -1),
             name: asset.name,
             label: asset.label || `reused ${kind.slice(0, -1)} reference`,
-            hasAudio: asset.hasAudio === true,
+            hasAudio: asset.hasAudio === true || state.uploadedAssets.some((saved) => saved.name === asset.name && saved.hasAudio === true),
+            dur: Math.max(0, Number(asset.dur) || 0),
+            trimStart: Math.max(0, Number(asset.trimStart) || 0),
+            trimEnd: Math.max(0, Number(asset.trimEnd) || 0),
             w: Math.max(0, Number(asset.w) || 0),
             h: Math.max(0, Number(asset.h) || 0),
             url: URL.createObjectURL(blob),
           };
+          if (kind !== 'images') await prepareH3ReferenceAsset(restored);
+          if (!reuseRequestCurrent(options)) return;
           if (state.vidH3Mode === 'replace') {
             if (kind === 'images' && !state.vidH3ReplaceImage) state.vidH3ReplaceImage = restored;
             if (kind === 'videos' && !state.vidH3ReplaceVideo) state.vidH3ReplaceVideo = restored;
@@ -30074,7 +31597,7 @@ async function reuseVideo(it, v) {
   if (endFrameRefresh.vidEnd) endFrameRefresh.vidEnd();
 
   // Face ID reference (LTX reference-to-video)
-  if (engine === 'ltx' && info.faceImageName) {
+  if (['ltx', 'ltx_faceid'].includes(engine) && info.faceImageName) {
     try {
       const blob = await inputBlob(info.faceImageName);
       if (!reuseRequestCurrent(options)) return;
@@ -31007,6 +32530,7 @@ function documentationVideoDetails(item, video, inputMedia = [], resultMedia = n
     info.engine === 'wan-animate2' && `Identity ${Number(info.wanAnimate2IdentityStrength || 1).toFixed(2)} · motion ${Number(info.wanAnimate2MotionStrength || 1).toFixed(2)}`,
     info.engine === 'wan-animate2' && 'Source timing + audio',
     info.processed === 'upscale' && `${info.upscaleEngine === 'seedvr2' ? 'SeedVR2' : 'RTX'} video upscale`,
+    info.alphaMatte && 'Grayscale alpha matte',
     info.processed === 'interpolate' && 'Frame interpolation',
     info.processed === 'extend' && 'Video extension',
   ].filter(Boolean).join(', ');
@@ -31510,9 +33034,9 @@ $('#documentationSave').addEventListener('click', saveDocumentationImage);
 function downloadItem(it, variant) {
   const a = document.createElement('a');
   const useUpscaled = variant === 'upscaled' || (variant !== 'original' && it.upscaled);
-  const suffix = useUpscaled ? '_upscaled' : '_original';
-  a.href = '/images/' + (useUpscaled ? it.upscaled : it.file);
-  a.download = generationDownloadStem(it, 'kreastudio') + suffix + '.png';
+  const file = useUpscaled ? it.upscaled : it.file;
+  a.href = '/images/' + encodeURIComponent(file) + '?download=1&itemId=' + encodeURIComponent(it.id);
+  a.download = window.MixMediaFilename.filename(it, { file });
   mirrorGalleryExport({ id: it.id, asset: 'image', variant });
   a.click();
 }
@@ -31520,17 +33044,15 @@ function downloadStrengthHuntLayout(it, layoutName) {
   const layout = it?.strengthHunt?.layouts?.[layoutName];
   if (!layout?.file) return;
   const a = document.createElement('a');
-  a.href = '/images/' + layout.file;
-  a.download = generationDownloadStem(it, 'kreastudio') + `_strength_hunt_${layoutName}.png`;
+  a.href = '/images/' + encodeURIComponent(layout.file) + '?download=1&itemId=' + encodeURIComponent(it.id);
+  a.download = window.MixMediaFilename.filename(it, { file: layout.file });
   mirrorGalleryExport({ id: it.id, asset: 'image', variant: `strength-hunt-${layoutName}` });
   a.click();
 }
 function downloadComposite(it, composite) {
   const a = document.createElement('a');
-  a.href = '/images/' + composite.file;
-  const suffix = composite.type === 'reference-generation' ? '_reference_generation'
-    : (composite.type === 'depth-map' ? '_depth_composite' : '_before_after');
-  a.download = generationDownloadStem(it, 'kreastudio') + suffix + '.png';
+  a.href = '/images/' + encodeURIComponent(composite.file) + '?download=1&itemId=' + encodeURIComponent(it.id);
+  a.download = window.MixMediaFilename.filename(it, { file: composite.file });
   mirrorGalleryExport({ id: it.id, asset: 'composite', compositeId: composite.id });
   a.click();
 }
@@ -31908,11 +33430,55 @@ document.addEventListener('keydown', (event) => {
 
 function openUpscaleSheet(it) {
   state.upscaleTarget = it;
+  if ($('#upSeedInput')) $('#upSeedInput').value = '';
   $('#upUltimatePrompt').value = '';
   renderUpscaleMode();
   $('#upscaleSheet').classList.add('show');
 }
+function renderNativeUpscaleSize() {
+  const label = $('#upOutputSize'), button = $('#upscaleGo');
+  if (!label) return;
+  label.hidden = !nativeBackend();
+  button.disabled = false;
+  if (!nativeBackend()) return;
+  const item = state.upscaleTarget;
+  if (!item) { label.textContent = ''; return; }
+  const target = $('#upModeChips .chip.active')?.dataset.mode === 'resolution';
+  const method = $('#upEngineChips .chip.active')?.dataset.engine || 'seedvr2';
+  try {
+    const geometry = window.MixNativeUpscaleSize.upscaleGeometry({ method,
+      ...(target ? { targetShortEdge: Number($('#upResChips .chip.active')?.dataset.res) }
+        : { scale: Number($('#upScaleChips .chip.active')?.dataset.scale) }) }, { width: item.width, height: item.height });
+    label.textContent = `${geometry.sourceWidth} × ${geometry.sourceHeight} → ${geometry.outputWidth} × ${geometry.outputHeight} · ${Number(geometry.scale.toFixed(2))}×`;
+  } catch (error) { label.textContent = error.message; button.disabled = true; }
+}
 function renderUpscaleMode() {
+  if (nativeBackend()) {
+    $$('#upEngineChips .chip').forEach((chip) => { chip.hidden = chip.dataset.engine === 'ultimate'; });
+    const model = NativeAdapter.upscaleModel(lastMeta?.native);
+    const modelChip = $('#upEngineChips [data-engine="neural"]');
+    modelChip.textContent = model.label;
+    modelChip.title = model.fileName;
+    modelChip.setAttribute('aria-label', model.fileName ? `Upscale with ${model.label}` : 'Choose an upscale model');
+    $('#upModelName').textContent = model.fileName || 'Choose an upscale model in Models & storage.';
+    $('#upModelName').hidden = $('#upEngineChips .chip.active')?.dataset.engine !== 'neural';
+    if ($('#upEngineChips .chip.active')?.dataset.engine === 'ultimate') {
+      $$('#upEngineChips .chip').forEach((chip) => chip.classList.toggle('active', chip.dataset.engine === 'seedvr2'));
+    }
+    const target = $('#upModeChips .chip.active')?.dataset.mode === 'resolution';
+    $('#upModeField').hidden = false; $('#upModeChips').hidden = false;
+    $('#upTargetField').hidden = !target; $('#upResChips').hidden = !target;
+    for (const id of ['upProfileField', 'upProfileChips',
+      'upNoiseField', 'upNoiseChips', 'upPreField', 'upPreChips', 'upUltimatePromptField']) $('#' + id).hidden = true;
+    $('#upScaleField').hidden = target; $('#upScaleChips').hidden = target;
+    if ($('#upSeedField')) $('#upSeedField').hidden = $('#upEngineChips .chip.active')?.dataset.engine !== 'seedvr2';
+    renderNativeUpscaleSize();
+    return;
+  }
+  $('#upModelName').hidden = true;
+  renderNativeUpscaleSize();
+  if ($('#upSeedField')) $('#upSeedField').hidden = true;
+  $$('#upEngineChips [data-native-upscale]').forEach((chip) => { chip.hidden = true; });
   const engine = $('#upEngineChips .chip.active').dataset.engine || 'seedvr2';
   const ultimate = engine === 'ultimate';
   const mode = $('#upModeChips .chip.active').dataset.mode || 'resolution';
@@ -31944,10 +33510,12 @@ $$('#upModeChips .chip').forEach((c) => c.addEventListener('click', () => {
 $$('#upResChips .chip').forEach((c) => c.addEventListener('click', () => {
   $$('#upResChips .chip').forEach((x) => x.classList.remove('active'));
   c.classList.add('active');
+  renderNativeUpscaleSize();
 }));
 $$('#upScaleChips .chip').forEach((c) => c.addEventListener('click', () => {
   $$('#upScaleChips .chip').forEach((x) => x.classList.remove('active'));
   c.classList.add('active');
+  renderNativeUpscaleSize();
 }));
 $$('#upPreChips .chip').forEach((c) => c.addEventListener('click', () => {
   $$('#upPreChips .chip').forEach((x) => x.classList.remove('active'));
@@ -31965,6 +33533,15 @@ $('#upscaleGo').addEventListener('click', async () => {
   const it = state.upscaleTarget;
   if (!it) return;
   const engine = $('#upEngineChips .chip.active').dataset.engine || 'seedvr2';
+  const engineLabel = engine === 'seedvr2' ? 'SeedVR2' : engine === 'neural' ? NativeAdapter.upscaleModel(lastMeta?.native).label : 'Lanczos';
+  if (nativeBackend()) {
+    const choice = { engine: 'upscale', method: engine };
+    if (!NativeAdapter.readiness(lastMeta?.native, choice).ready) {
+      $('#upscaleSheet').classList.remove('show');
+      await window.MixNativeModels?.open(choice);
+      return;
+    }
+  }
   const upscaleMode = $('#upModeChips .chip.active').dataset.mode || 'resolution';
   const resolution = Number($('#upResChips .chip.active').dataset.res);
   const scaleFactor = Number($('#upScaleChips .chip.active').dataset.scale);
@@ -31972,6 +33549,8 @@ $('#upscaleGo').addEventListener('click', async () => {
   const profile = $('#upProfileChips .chip.active').dataset.profile || 'sharp';
   const noise = $('#upNoiseChips .chip.active').dataset.noise || 'low';
   const prompt = $('#upUltimatePrompt').value.trim();
+  const nativeSeed = nativeBackend() && engine === 'seedvr2' ? $('#upSeedInput')?.value.trim() : '';
+  if (nativeSeed && (!Number.isSafeInteger(Number(nativeSeed)) || Number(nativeSeed) < 0)) return toast('Enter a whole seed from 0 to 9007199254740991, or leave it blank.', true);
   $('#upscaleSheet').classList.remove('show');
   const requestKey = `upscale:${it.id}`;
   try {
@@ -31979,12 +33558,15 @@ $('#upscaleGo').addEventListener('click', async () => {
     state.pendingGalleryRequests.add(requestKey);
     renderGrid();
     if (state.currentItem && state.currentItem.id === it.id) openLightbox(it.id);
-    await api('/api/upscale', {
+    const result = await nativeGenerationRequest('/api/upscale', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ id: it.id, engine, upscaleMode, resolution, scaleFactor, preScale, profile, noise, prompt }),
+      body: JSON.stringify(nativeBackend() ? { id: it.id, engine, upscaleMode, ...(upscaleMode === 'resolution' ? { resolution } : { scaleFactor }), ...(nativeSeed ? { seed: Number(nativeSeed) } : {}) }
+        : { id: it.id, engine, upscaleMode, resolution, scaleFactor, preScale, profile, noise, prompt }),
     });
-    toast(engine === 'ultimate' ? 'Upscale queued - Ultimate SD' : 'Upscale queued - SeedVR2');
+    const timing = nativeBackend() ? nativeTimingText(result, true) : '';
+    toast(nativeBackend() ? `Upscale queued · ${engineLabel}${timing ? ` · ${timing}` : ''}`
+      : engine === 'ultimate' ? 'Upscale queued - Ultimate SD' : 'Upscale queued - SeedVR2');
   } catch (e) {
     state.upscaling.delete(it.id);
     renderGrid();
@@ -32124,7 +33706,7 @@ function renderPromptingSummaries() {
     const provider = $('#setExternalLlmProvider')?.value || 'local';
     const localMode = ['local', 'ollama', 'lmstudio'].includes(provider);
     const providerLabel = {
-      local: 'ComfyUI',
+      local: nativeBackend() ? 'Krea local' : 'ComfyUI',
       ollama: 'Ollama',
       lmstudio: 'LM Studio',
       openai: 'OpenAI',
@@ -32245,6 +33827,7 @@ function applyLocalPromptAiSettings(settings = {}) {
 }
 
 async function refreshLocalPromptAiModels(force = false) {
+  if (nativeBackend()) return;
   const model = $('#setLocalPromptAiClip');
   const type = $('#setLocalPromptAiClipType');
   const selectedModel = model.value;
@@ -32294,7 +33877,15 @@ function renderExternalLlmPreferences() {
   const mode = ['local', 'ollama', 'lmstudio'].includes(provider) ? 'local' : 'external';
   const modeSwitch = $('#promptAiModeSwitch');
   modeSwitch.setAttribute('aria-checked', String(mode === 'external'));
-  $('#promptAiModeDescription').textContent = mode === 'local'
+  const native = nativeBackend();
+  const localOption = $('#setExternalLlmLocalProvider option[value="local"]');
+  if (localOption) localOption.textContent = native ? 'Krea local' : 'ComfyUI';
+  $('#setExternalLlmLocalProvider').modelSelectSync?.();
+  const intro = $('#externalLlmSettings .settings-default-note');
+  if (intro && native) intro.textContent = 'Choose a provider for prompt revision, image descriptions, and motion prompts.';
+  const routing = $('#externalLlmSettings .prompt-ai-routing-note small');
+  if (routing && native) routing.textContent = provider === 'local' ? 'Krea Create · text enhancement' : 'Revise prompts · Enhance generation · Describe images · Motion prompts';
+  $('#promptAiModeDescription').textContent = native && provider === 'local' ? 'Krea Create includes local text enhancement.' : mode === 'local'
     ? 'Local keeps prompt assistance on your generation machine.'
     : 'External sends prompt assistance to the provider you connect.';
   $$('[data-prompt-ai-mode-label]').forEach((label) => {
@@ -32306,6 +33897,9 @@ function renderExternalLlmPreferences() {
   $$('[data-external-llm-provider]').forEach((section) => {
     section.hidden = section.dataset.externalLlmProvider !== provider;
   });
+  if (native) $('#localPromptAiSettings').hidden = true;
+  const nativeLocal = $('#nativeLocalPromptAiNote');
+  if (nativeLocal) nativeLocal.hidden = !native || provider !== 'local';
   const openAiKey = $('#setExternalLlmOpenAiApiKey');
   const geminiKey = $('#setExternalLlmGeminiApiKey');
   openAiKey.placeholder = externalLlmKeyConfigured.openai ? 'Saved · paste a new key to replace it' : 'Paste an API key';
@@ -32315,10 +33909,16 @@ function renderExternalLlmPreferences() {
   const openAiAccess = $('#promptAiOpenAiAccess');
   const openAiActive = provider === 'openai';
   $('#promptAiOpenAiAccessTitle').textContent = openAiActive ? 'OpenAI access' : 'Voice transcription';
-  $('#promptAiOpenAiAccessPurpose').textContent = openAiActive
+  openAiAccess.hidden = native && !openAiActive;
+  const voiceNote = openAiAccess.querySelector('.external-llm-field-note');
+  if (voiceNote) { voiceNote.hidden = false; voiceNote.textContent = native ? 'Leave blank to keep your saved key.' : 'Smart voice transcription uses OpenAI even when another planner is selected. Leave blank if voice input is not needed.'; }
+  const privacy = $('#externalLlmSettings .external-llm-privacy');
+  if (privacy && native) privacy.textContent = 'Prompt actions send your text and relevant reference images to the selected provider. Ollama and LM Studio stay on this computer only when their URL points here. Generation models remain unchanged.';
+  $('#promptAiOpenAiAccessPurpose').textContent = native ? 'Required for OpenAI prompt assistance' : openAiActive
     ? 'Required for planning · also powers voice'
     : 'Optional · uses OpenAI';
   openAiAccess.open = openAiActive;
+  $('#testExternalLlm').hidden = native && provider === 'local';
   $('#testExternalLlm').textContent = mode === 'local' ? 'Test local AI' : 'Test external AI';
   const readonly = !state.profileIsOwner;
   $('#externalLlmSettings').dataset.readonly = String(readonly);
@@ -32458,6 +34058,7 @@ function renderSparkAccess() {
 }
 
 async function refreshSparkAccess() {
+  if (nativeBackend()) { const card = $('#sparkAccessCard'); if (card) card.hidden = true; return; }
   if (!state.profileIsOwner) {
     sparkAccessState = null;
     renderSparkAccess();
@@ -32474,7 +34075,18 @@ async function refreshSparkAccess() {
   renderSparkAccess();
 }
 
+function externalPromptSettingsPayload() {
+  const values = {};
+  for (const key of ['Provider', 'LocalProvider', 'ExternalProvider', 'OpenAiApiKey', 'OpenAiModel', 'GeminiApiKey', 'GeminiModel', 'OllamaUrl', 'OllamaModel', 'LmStudioUrl', 'LmStudioModel']) values['externalLlm' + key] = $('#setExternalLlm' + key).value;
+  return values;
+}
+
 function settingsPayload() {
+  if (nativeBackend()) return {
+    galleryPassword: $('#galleryPasswordInput').value.trim() || '1234',
+    smartFilenames: mediaPreferenceControlValue('setSmartFilenames'),
+    ...(lastMeta?.native?.promptAi ? externalPromptSettingsPayload() : {}),
+  };
   return {
     comfyUrl: $('#setComfy').value,
     hfToken: $('#setHfToken').value,
@@ -32651,8 +34263,10 @@ function flushSettingsAutosave() {
       });
     }
     if (savedSettings) {
-      applyLocalPromptAiSettings(savedSettings);
-      applyExternalLlmSettings(savedSettings);
+      if (!nativeBackend()) {
+        applyLocalPromptAiSettings(savedSettings);
+      }
+      if (!nativeBackend() || lastMeta?.native?.promptAi) applyExternalLlmSettings(savedSettings);
       settingsAppRestartRequired = savedSettings.appRestartRequired === true;
       renderSettingsRestartAction();
       loadMeta(true).then(renderHealth).catch(() => { /* health remains available for manual retry */ });
@@ -32694,6 +34308,7 @@ async function refreshTrashStatus() {
 let h3ModelInstallBusy = false;
 
 async function refreshH3ModelStatus() {
+  if (nativeBackend()) return;
   const status = $('#h3ModelCompatibility');
   const frameButton = $('#h3InstallFrameModel');
   const referenceButton = $('#h3InstallReferenceModel');
@@ -32739,6 +34354,7 @@ async function refreshH3ModelStatus() {
 }
 
 async function restoreDynTimePatchFromSettings() {
+  if (nativeBackend()) return;
   const typed = await askText({
     title: 'Restore pre-DynTime ComfyUI files?',
     message: 'Mix Studio will restore only its verified three-file backup. It refuses if ComfyUI changed after setup. Type RESTORE COMFYUI to continue.',
@@ -32764,6 +34380,7 @@ async function restoreDynTimePatchFromSettings() {
 }
 
 async function installSelectedH3Model(kind) {
+  if (nativeBackend()) return;
   if (h3ModelInstallBusy || !state.profileIsOwner) return;
   try {
     await flushSettingsAutosave();
@@ -32803,6 +34420,7 @@ async function installSelectedH3Model(kind) {
 }
 
 async function refreshModelCleanup() {
+  if (nativeBackend()) { const section = $('#modelCleanup'); if (section) section.hidden = true; return; }
   const section = $('#modelCleanup');
   const summary = $('#modelCleanupSummary');
   const list = $('#modelCleanupList');
@@ -32897,7 +34515,7 @@ async function emptyTrashFromSettings() {
       saveForm();
     }
     if (id === 'smartModeToggle') {
-      if (!experimentalFeaturesEnabled()) return;
+      if (!experimentalFeaturesEnabled() && !nativeSmartModeAvailable()) return;
       state.mediaPreferences.smartMode = enabled;
       renderSmartFeatureAccess();
       setCreateMode(enabled ? 'smart' : 'region');
@@ -33153,6 +34771,7 @@ function renderHardwareInfo(info) {
 }
 
 async function loadHardwareInfo(force = false) {
+  if (nativeBackend()) return;
   if (hardwareInfoCache && !force) {
     renderHardwareInfo(hardwareInfoCache);
     return hardwareInfoCache;
@@ -33411,9 +35030,11 @@ function focusIconControlSilently(button) {
 
 function initIconTooltips() {
   scanIconTooltips();
-  const hoverQuery = window.matchMedia('(hover: hover) and (pointer: fine)');
+  // A touch tap also focuses and clicks a button. Only keyboard navigation
+  // should reveal focus help; actual mouse events still work on hybrid devices.
+  let keyboardInput = false;
   document.addEventListener('pointerover', (event) => {
-    if (!hoverQuery.matches) return;
+    if (event.pointerType !== 'mouse' || event.sourceCapabilities?.firesTouchEvents) return;
     const button = event.target.closest('button[data-icon-tooltip]');
     if (!button || (event.relatedTarget && button.contains(event.relatedTarget))) return;
     showIconTooltip(button);
@@ -33430,25 +35051,25 @@ function initIconTooltips() {
       hideIconTooltip();
       return;
     }
+    if (!keyboardInput) return;
     showIconTooltip(button, true);
   });
   document.addEventListener('focusout', (event) => {
     const button = event.target.closest('button[data-icon-tooltip]');
     if (button) hideIconTooltip(button);
   });
-  document.addEventListener('pointerdown', () => hideIconTooltip(), true);
-  document.addEventListener('click', (event) => {
-    const button = event.target.closest('button[data-icon-tooltip]');
-    if (button && !button.disabled) {
-      if (iconTooltipButton === button && !$('#iconTooltip')?.hidden) hideIconTooltip(button);
-      else showIconTooltip(button, true);
-      return;
-    }
+  const dismissForPointer = () => {
+    keyboardInput = false;
     hideIconTooltip();
-  }, true);
+  };
+  document.addEventListener('pointerdown', dismissForPointer, true);
+  document.addEventListener('touchstart', dismissForPointer, { passive: true, capture: true });
+  document.addEventListener('click', () => hideIconTooltip(), true);
   document.addEventListener('keydown', (event) => {
     if (event.key === 'Escape') hideIconTooltip();
-  });
+    else if (!event.altKey && !event.ctrlKey && !event.metaKey
+      && !['Shift', 'Control', 'Alt', 'Meta'].includes(event.key)) keyboardInput = true;
+  }, true);
   window.addEventListener('scroll', () => hideIconTooltip(), { passive: true, capture: true });
   window.addEventListener('resize', () => {
     hideIconTooltip();
@@ -33541,6 +35162,7 @@ function showFirstRunTutorial() {
 }
 
 function maybeShowFirstRunTutorial() {
+  if (nativeBackend()) return;
   const key = firstRunTutorialStorageKey();
   if (!key || !firstRunTutorialAuthLoaded || !firstRunTutorialMetaLoaded || !firstRunTutorialGalleryLoaded) return;
   const stored = localStorage.getItem(key);
@@ -36237,6 +37859,7 @@ function setSettingsTab(name, focus = false) {
   });
   const content = $('.settings-content');
   if (content) content.scrollTop = 0;
+  applyNativePreferences(name);
   if (name === 'system') loadHardwareInfo().catch(() => { /* rendered inline */ });
   if (name === 'addons') loadPromptPacks().catch(() => { /* rendered inline */ });
 }
@@ -36315,7 +37938,7 @@ $$('#contextPreferenceFilter [data-context-filter]').forEach((button) => {
 
 function settingsAutosaveKindForControl(control) {
   if (!control || !control.id) return '';
-  if (SETTINGS_SERVER_CONTROL_IDS.has(control.id)) return 'server';
+  if (SETTINGS_SERVER_CONTROL_IDS.has(control.id)) return nativeBackend() && (!state.profileIsOwner || !(['galleryPasswordInput', 'setSmartFilenames'].includes(control.id) || (lastMeta?.native?.promptAi && /^setExternalLlm(?:Provider|LocalProvider|ExternalProvider|OpenAiApiKey|OpenAiModel|GeminiApiKey|GeminiModel|OllamaUrl|OllamaModel|LmStudioUrl|LmStudioModel)$/.test(control.id)))) ? '' : 'server';
   if (SETTINGS_PREFERENCE_CONTROL_IDS.has(control.id)) return 'preferences';
   return '';
 }
@@ -36423,8 +38046,15 @@ $('#settingsSheet').addEventListener('click', (event) => {
   }
 });
 
+$('#settingsNativeModels')?.addEventListener('click', async () => {
+  if (!nativeBackend()) return;
+  try { await flushSettingsAutosave(); } catch { return; }
+  await window.MixNativeModels?.open();
+});
+
 $('#settingsBtn').addEventListener('click', async () => {
   closeAppDrawer();
+  applyNativePreferences(settingsActiveTab);
   settingsLoading = true;
   setSettingsSaveStatus();
   renderGuidedTourSetting();
@@ -36433,103 +38063,105 @@ $('#settingsBtn').addEventListener('click', async () => {
   await refreshLoraContext();
   try {
     const s = await api('/api/settings');
-    $('#setComfy').value = s.comfyUrl;
-    $('#setHfToken').value = '';
-    $('#setHfToken').placeholder = s.hfTokenConfigured
-      ? 'Saved · paste a new token to replace it'
-      : 'Paste an hf_ read token';
-    $('#setHfEndpoint').value = s.hfEndpoint || '';
-    applyExternalLlmSettings(s);
-    applyLocalPromptAiSettings(s);
-    refreshLocalPromptAiModels().catch(() => {});
     $('#galleryPasswordInput').value = s.galleryPassword || '1234';
-    $('#setVramProfile').value = s.vramProfile || 'auto';
-    $('#setKrea2ModelVariant').value = s.krea2ModelVariant || (/int8.*convrot|convrot.*int8/i.test(s.unet || '') ? 'int8-convrot' : 'fp8');
-    $('#setUnet').value = s.unet;
-    $('#setKrea2RawUnet').value = s.krea2RawUnet || '';
-    $('#setKrea2TurboLora').value = s.krea2TurboLora || '';
-    $('#setKrea2DepthLora').value = s.krea2DepthLora || '';
-    $('#setKrea2OutpaintLora').value = s.krea2OutpaintLora || '';
-    $('#setDepthAnythingV3Model').value = s.depthAnythingV3Model || '';
-    $('#setClip').value = s.clip;
-    $('#setVae').value = s.vae;
-    $('#setKlein4Unet').value = s.klein4Unet || s.kleinUnet || '';
-    $('#setKlein4Clip').value = s.klein4Clip || s.kleinClip || '';
-    $('#setKlein4ConsistencyLora').value = s.klein4ConsistencyLora || '';
-    $('#setKlein4ConsistencyTrigger').value = s.klein4ConsistencyTrigger || '';
-    $('#setKlein9Unet').value = s.klein9Unet || '';
-    $('#setKlein9Clip').value = s.klein9Clip || '';
-    $('#setKlein9ConsistencyLora').value = s.klein9ConsistencyLora || '';
-    $('#setKlein9ConsistencyTrigger').value = s.klein9ConsistencyTrigger || '';
-    $('#setKleinVae').value = s.kleinVae || '';
-    $('#setQwen21ModelVariant').value = s.qwen21ModelVariant || 'auto';
-    $('#setQwen21ModelVariant').modelSelectSync?.();
-    $('#setQwen21ModelVariant').disabled = !state.profileIsOwner;
-    $('#installQwen21Models').disabled = !state.profileIsOwner;
-    $('#setQeUnet').value = s.qwenEditUnet || '';
-    $('#setQeClip').value = s.qwenEditClip || '';
-    $('#setQeLora').value = s.qwenEditLora || '';
-    $('#setQeAnglesLora').value = s.qwenEditAnglesLora || '';
-    $('#setDit').value = s.seedvr2Dit;
-    $('#setSvVae').value = s.seedvr2Vae;
-    setSvAttnValue(s.seedvr2Attention || 'sdpa');
-    applySvAttnVendorFilter(s.gpuVendor || '');
-    $('#setSysPrompt').value = s.systemPrompt || '';
-    $('#setLtx25Unet').value = s.ltx25Unet || '';
-    $('#setLtx25TextEncoder').value = s.ltx25TextEncoder || '';
-    $('#setLtx25QualityUnet').value = s.ltx25QualityUnet || '';
-    $('#setLtx25QualityTextEncoder').value = s.ltx25QualityTextEncoder || '';
-    $('#setLtx25DistilledLora').value = s.ltx25DistilledLora || '';
-    $('#setLtx25PromptEnhancer').value = s.ltx25PromptEnhancer || '';
-    $('#setLtx25VideoVae').value = s.ltx25VideoVae || '';
-    $('#setLtx25AudioVae').value = s.ltx25AudioVae || '';
-    $('#setLtx25Upscaler').value = s.ltx25Upscaler || '';
-    $('#setLtxCkpt').value = s.ltxCkpt || '';
-    $('#setLtxLora').value = s.ltxDistilledLora || '';
-    $('#setLtxCameraLora').value = s.ltxCameramanLora || '';
-    $('#setLtxEditLora').value = s.ltxEditLora || '';
-    $('#setLtxDirectorLora').value = s.ltxDirectorIcLora || '';
-    $('#setLtxTe').value = s.ltxTextEncoder || '';
-    $('#setLtxGemmaLora').value = s.ltxGemmaLora || '';
-    $('#setLtxUps').value = s.ltxUpscaler || '';
-    $('#setFaceIdLora').value = s.ltxFaceIdLora || '';
-    $('#setFaceIdDistilled').value = s.ltxFaceIdDistilledLora || '';
-    $('#setH3FrameModelVariant').value = s.h3FrameModelVariant || 'standard';
-    $('#setH3ReferenceModelVariant').value = s.h3ReferenceModelVariant || 'standard';
-    $('#setH3Unet').value = s.h3Unet || '';
-    $('#setH3RefUnet').value = s.h3RefUnet || '';
-    $('#setH3Bf16Unet').value = s.h3Bf16Unet || '';
-    $('#setH3Bf16RefUnet').value = s.h3Bf16RefUnet || '';
-    $('#setH3DynTimeRefUnet').value = s.h3DynTimeRefUnet || '';
-    $('#setH3DynTimeRefHqUnet').value = s.h3DynTimeRefHqUnet || '';
-    $('#setH3TurboLora').value = s.h3TurboLora || H3_TURBO_SETUPS.recommended.frames;
-    setConfiguredH3FramesTurboLora($('#setH3TurboLora').value);
-    $('#setH3RefTurboLora').value = s.h3RefTurboLora || H3_TURBO_SETUPS.recommended.reference;
-    setConfiguredH3ReferenceTurboLora($('#setH3RefTurboLora').value);
-    $('#setH3Clip').value = s.h3Clip || '';
-    $('#setH3VideoVae').value = s.h3VideoVae || '';
-    $('#setH3AudioVae').value = s.h3AudioVae || '';
-    $('#setWanHigh').value = s.wanHighUnet || '';
-    $('#setWanLow').value = s.wanLowUnet || '';
-    $('#setWanClip').value = s.wanClip || '';
-    $('#setWanVae').value = s.wanVae || '';
-    $('#setWanHighLora').value = s.wanHighLora || '';
-    $('#setWanLowLora').value = s.wanLowLora || '';
-    $('#setErosCkpt').value = s.erosCkpt || '';
-    $('#setErosTe').value = s.erosTextEncoder || '';
-    $('#setErosDmd').value = s.erosDmdLora || '';
-    $('#setErosSigF').value = s.erosSigmasFirst || '';
-    $('#setErosSigU').value = s.erosSigmasUpscale || '';
-    $('#setScailUnet').value = s.scailUnet || '';
-    $('#setScailLora').value = s.scailLora || '';
-    $('#setScailPusaLora').value = s.scailPusaLora || '';
-    $('#setScailCv').value = s.scailClipVision || '';
-    $('#setScailSam').value = s.scailSam || '';
-    $('#setWanAnimate2Unet').value = s.wanAnimate2Unet || '';
-    $('#setWanAnimate2Lora').value = s.wanAnimate2Lora || '';
-    $('#setWanAnimate2Clip').value = s.wanAnimate2Clip || '';
-    $('#setWanAnimate2Cv').value = s.wanAnimate2ClipVision || '';
-    $('#setWanAnimate2Vae').value = s.wanAnimate2Vae || '';
+    if (!nativeBackend() || lastMeta?.native?.promptAi) applyExternalLlmSettings(s);
+    if (!nativeBackend()) {
+      $('#setComfy').value = s.comfyUrl;
+      $('#setHfToken').value = '';
+      $('#setHfToken').placeholder = s.hfTokenConfigured
+        ? 'Saved · paste a new token to replace it'
+        : 'Paste an hf_ read token';
+      $('#setHfEndpoint').value = s.hfEndpoint || '';
+      applyLocalPromptAiSettings(s);
+      refreshLocalPromptAiModels().catch(() => {});
+      $('#setVramProfile').value = s.vramProfile || 'auto';
+      $('#setKrea2ModelVariant').value = s.krea2ModelVariant || (/int8.*convrot|convrot.*int8/i.test(s.unet || '') ? 'int8-convrot' : 'fp8');
+      $('#setUnet').value = s.unet;
+      $('#setKrea2RawUnet').value = s.krea2RawUnet || '';
+      $('#setKrea2TurboLora').value = s.krea2TurboLora || '';
+      $('#setKrea2DepthLora').value = s.krea2DepthLora || '';
+      $('#setKrea2OutpaintLora').value = s.krea2OutpaintLora || '';
+      $('#setDepthAnythingV3Model').value = s.depthAnythingV3Model || '';
+      $('#setClip').value = s.clip;
+      $('#setVae').value = s.vae;
+      $('#setKlein4Unet').value = s.klein4Unet || s.kleinUnet || '';
+      $('#setKlein4Clip').value = s.klein4Clip || s.kleinClip || '';
+      $('#setKlein4ConsistencyLora').value = s.klein4ConsistencyLora || '';
+      $('#setKlein4ConsistencyTrigger').value = s.klein4ConsistencyTrigger || '';
+      $('#setKlein9Unet').value = s.klein9Unet || '';
+      $('#setKlein9Clip').value = s.klein9Clip || '';
+      $('#setKlein9ConsistencyLora').value = s.klein9ConsistencyLora || '';
+      $('#setKlein9ConsistencyTrigger').value = s.klein9ConsistencyTrigger || '';
+      $('#setKleinVae').value = s.kleinVae || '';
+      $('#setQwen21ModelVariant').value = s.qwen21ModelVariant || 'auto';
+      $('#setQwen21ModelVariant').modelSelectSync?.();
+      $('#setQwen21ModelVariant').disabled = !state.profileIsOwner;
+      $('#installQwen21Models').disabled = !state.profileIsOwner;
+      $('#setQeUnet').value = s.qwenEditUnet || '';
+      $('#setQeClip').value = s.qwenEditClip || '';
+      $('#setQeLora').value = s.qwenEditLora || '';
+      $('#setQeAnglesLora').value = s.qwenEditAnglesLora || '';
+      $('#setDit').value = s.seedvr2Dit;
+      $('#setSvVae').value = s.seedvr2Vae;
+      setSvAttnValue(s.seedvr2Attention || 'sdpa');
+      applySvAttnVendorFilter(s.gpuVendor || '');
+      $('#setSysPrompt').value = s.systemPrompt || '';
+      $('#setLtx25Unet').value = s.ltx25Unet || '';
+      $('#setLtx25TextEncoder').value = s.ltx25TextEncoder || '';
+      $('#setLtx25QualityUnet').value = s.ltx25QualityUnet || '';
+      $('#setLtx25QualityTextEncoder').value = s.ltx25QualityTextEncoder || '';
+      $('#setLtx25DistilledLora').value = s.ltx25DistilledLora || '';
+      $('#setLtx25PromptEnhancer').value = s.ltx25PromptEnhancer || '';
+      $('#setLtx25VideoVae').value = s.ltx25VideoVae || '';
+      $('#setLtx25AudioVae').value = s.ltx25AudioVae || '';
+      $('#setLtx25Upscaler').value = s.ltx25Upscaler || '';
+      $('#setLtxCkpt').value = s.ltxCkpt || '';
+      $('#setLtxLora').value = s.ltxDistilledLora || '';
+      $('#setLtxCameraLora').value = s.ltxCameramanLora || '';
+      $('#setLtxEditLora').value = s.ltxEditLora || '';
+      $('#setLtxDirectorLora').value = s.ltxDirectorIcLora || '';
+      $('#setLtxTe').value = s.ltxTextEncoder || '';
+      $('#setLtxGemmaLora').value = s.ltxGemmaLora || '';
+      $('#setLtxUps').value = s.ltxUpscaler || '';
+      $('#setFaceIdLora').value = s.ltxFaceIdLora || '';
+      $('#setFaceIdDistilled').value = s.ltxFaceIdDistilledLora || '';
+      $('#setH3FrameModelVariant').value = s.h3FrameModelVariant || 'standard';
+      $('#setH3ReferenceModelVariant').value = s.h3ReferenceModelVariant || 'standard';
+      $('#setH3Unet').value = s.h3Unet || '';
+      $('#setH3RefUnet').value = s.h3RefUnet || '';
+      $('#setH3Bf16Unet').value = s.h3Bf16Unet || '';
+      $('#setH3Bf16RefUnet').value = s.h3Bf16RefUnet || '';
+      $('#setH3DynTimeRefUnet').value = s.h3DynTimeRefUnet || '';
+      $('#setH3DynTimeRefHqUnet').value = s.h3DynTimeRefHqUnet || '';
+      $('#setH3TurboLora').value = s.h3TurboLora || H3_TURBO_SETUPS.recommended.frames;
+      setConfiguredH3FramesTurboLora($('#setH3TurboLora').value);
+      $('#setH3RefTurboLora').value = s.h3RefTurboLora || H3_TURBO_SETUPS.recommended.reference;
+      setConfiguredH3ReferenceTurboLora($('#setH3RefTurboLora').value);
+      $('#setH3Clip').value = s.h3Clip || '';
+      $('#setH3VideoVae').value = s.h3VideoVae || '';
+      $('#setH3AudioVae').value = s.h3AudioVae || '';
+      $('#setWanHigh').value = s.wanHighUnet || '';
+      $('#setWanLow').value = s.wanLowUnet || '';
+      $('#setWanClip').value = s.wanClip || '';
+      $('#setWanVae').value = s.wanVae || '';
+      $('#setWanHighLora').value = s.wanHighLora || '';
+      $('#setWanLowLora').value = s.wanLowLora || '';
+      $('#setErosCkpt').value = s.erosCkpt || '';
+      $('#setErosTe').value = s.erosTextEncoder || '';
+      $('#setErosDmd').value = s.erosDmdLora || '';
+      $('#setErosSigF').value = s.erosSigmasFirst || '';
+      $('#setErosSigU').value = s.erosSigmasUpscale || '';
+      $('#setScailUnet').value = s.scailUnet || '';
+      $('#setScailLora').value = s.scailLora || '';
+      $('#setScailPusaLora').value = s.scailPusaLora || '';
+      $('#setScailCv').value = s.scailClipVision || '';
+      $('#setScailSam').value = s.scailSam || '';
+      $('#setWanAnimate2Unet').value = s.wanAnimate2Unet || '';
+      $('#setWanAnimate2Lora').value = s.wanAnimate2Lora || '';
+      $('#setWanAnimate2Clip').value = s.wanAnimate2Clip || '';
+      $('#setWanAnimate2Cv').value = s.wanAnimate2ClipVision || '';
+      $('#setWanAnimate2Vae').value = s.wanAnimate2Vae || '';
+    }
     setMediaPreferenceControl('setSmartFilenames', s.smartFilenames !== false);
     renderExportLocation(s.exportDir || '');
     settingsAppRestartRequired = s.appRestartRequired === true;
@@ -36547,9 +38179,11 @@ $('#settingsBtn').addEventListener('click', async () => {
   renderVideoPreviewQualityControls();
   refreshPreviewCacheStatus();
   refreshTrashStatus().catch(() => {});
-  refreshH3ModelStatus().catch(() => {});
-  refreshModelCleanup().catch(() => {});
-  refreshSparkAccess().catch(() => {});
+  if (!nativeBackend()) {
+    refreshH3ModelStatus().catch(() => {});
+    refreshModelCleanup().catch(() => {});
+    refreshSparkAccess().catch(() => {});
+  }
   setSettingsTab(settingsActiveTab);
   $('#settingsSheet').classList.add('show');
   renderHealth();
@@ -36630,6 +38264,8 @@ $('#settingsRestartApply').addEventListener('click', async () => {
 });
 
 let lastMeta = null;
+let nativeMetaRefreshTimer = null;
+window.addEventListener('mix-native-models-changed', () => { if (nativeBackend()) void loadMeta(true); });
 let sam3InstallBusy = false;
 let sam3InstallResult = null;
 let dependencyPollTimer = null;
@@ -36744,7 +38380,7 @@ const SETUP_COMPONENT_CATEGORIES = [
   { id: 'prompting', label: 'Prompt AI', description: 'Local prompt enhancement used before generation', components: ['promptai'] },
   { id: 'image', label: 'Image', description: 'Generation, regional control, guides, and upscaling', components: ['image', 'qwen21', 'krea2raw', 'regional', 'krea2depth', 'krea2style', 'upscale', 'ultimateupscale'] },
   { id: 'edit', label: 'Edit', description: 'Klein, Qwen, Krea editing, masks, and outpainting', components: ['klein4', 'klein9', 'qwen', 'krea2ref', 'krea2remix', 'krea2outpaint', 'editoutpaint', 'smartmask'] },
-  { id: 'video', label: 'Video', description: 'MiniMax H3, LTX, Wan, SCAIL, Director, Face ID, and video tools', components: ['h3', 'h3turbo', 'h3turbor2v', 'h3context', 'h3sage', 'h3r2v', 'ltx25', 'ltx25quality', 'video', 'ltxdirector', 'ltxcamera', 'videoedit', 'faceid', 'eros', 'wan', 'wananimate2', 'scail', 'scailinfinity', 'video4k'] },
+  { id: 'video', label: 'Video', description: 'MiniMax H3, LTX, Wan, SCAIL, Director, Face ID, and video tools', components: ['h3', 'h3turbo', 'h3turbor2v', 'h3context', 'h3sage', 'h3r2v', 'ltx25', 'ltx25quality', 'ltx25alpha', 'video', 'ltxdirector', 'ltxcamera', 'videoedit', 'faceid', 'eros', 'wan', 'wananimate2', 'scail', 'scailinfinity', 'video4k'] },
 ];
 
 function setupSelectedKrea2Variant() {
@@ -36787,7 +38423,7 @@ function setupWanAnimate2CoreBlocked(components) {
 function setupLtx25CoreBlocked(components) {
   const requested = (components || []).filter(Boolean);
   return setupViewStatus?.comfy?.connected === true
-    && requested.some((id) => id === 'ltx25' || id === 'ltx25quality')
+    && requested.some((id) => id === 'ltx25' || id === 'ltx25quality' || id === 'ltx25alpha')
     && setupViewStatus?.comfy?.ltx25?.supported !== true;
 }
 
@@ -36903,6 +38539,7 @@ function missingSetupComponents(required) {
 }
 
 function imageGenerationReady() {
+  if (nativeBackend()) return NativeAdapter.readiness(lastMeta?.native, { engine: 'krea2', turbo: true }).ready;
   if (!lastMeta?.ok || missingSetupComponents(['image']).length) return false;
   if (lastMeta?.models?.krea2?.clipType?.ok !== true) return false;
   return lastMeta?.krea2?.modelVariant !== 'int8-convrot'
@@ -36915,7 +38552,7 @@ function setupActionForComponents(required) {
   if (!lastMeta.ok) return 'connect';
   const requiresKrea2 = components.some((id) => KREA2_MODEL_COMPONENTS.has(id));
   const requiresH3 = components.some((id) => id === 'h3' || id === 'h3r2v' || id === 'h3turbo' || id === 'h3turbor2v' || id === 'h3context');
-  const requiresLtx25 = components.some((id) => id === 'ltx25' || id === 'ltx25quality');
+  const requiresLtx25 = components.some((id) => id === 'ltx25' || id === 'ltx25quality' || id === 'ltx25alpha');
   const requiresWanAnimate2 = components.includes('wananimate2');
   if (components.includes('qwen21') && lastMeta?.qwen21?.supported !== true) return 'update';
   if (requiresH3 && lastMeta?.minimaxH3?.supported !== true) return 'update';
@@ -36929,11 +38566,18 @@ function setupActionForComponents(required) {
 }
 
 function currentGenerationSetupAction() {
+  if (nativeBackend()) return nativeReadiness().ready ? '' : 'models';
   if (state.view === 'create' && state.createMode === 'splat') return null;
   return setupActionForComponents(generationSetupComponents());
 }
 
 async function ensureGenerationSetup() {
+  if (nativeBackend()) {
+    await loadMeta(true);
+    if (nativeReadiness().ready) return true;
+    await openNativeModels();
+    return false;
+  }
   if (!lastMeta?.ok) {
     const managed = await api('/api/comfy/lifecycle');
     if (managed.active) {
@@ -36953,7 +38597,7 @@ async function ensureGenerationSetup() {
     && lastMeta?.models?.krea2?.clipType?.ok !== true;
   const h3CoreBlocked = required.some((id) => id === 'h3' || id === 'h3r2v' || id === 'h3turbo' || id === 'h3turbor2v' || id === 'h3context')
     && lastMeta?.minimaxH3?.supported !== true;
-  const ltx25CoreBlocked = required.some((id) => id === 'ltx25' || id === 'ltx25quality')
+  const ltx25CoreBlocked = required.some((id) => id === 'ltx25' || id === 'ltx25quality' || id === 'ltx25alpha')
     && lastMeta?.ltx25?.supported !== true;
   const wanAnimate2CoreBlocked = required.includes('wananimate2')
     && lastMeta?.wanAnimate2?.supported !== true;
@@ -37091,6 +38735,7 @@ function renderSetupFooter() {
 }
 
 async function openInitialSetup(options = {}) {
+  if (nativeBackend()) return openNativeModels();
   cancelContextualGuide();
   setupReturnToSettings = options.returnToSettings === true;
   $('#setupReturnSettings').hidden = !setupReturnToSettings;
@@ -37270,8 +38915,8 @@ function renderSetupHfAccess(installState = setupDependencyState) {
     ? setupContextComponents
     : (setupViewStatus?.quickComponents || []);
   const accessUrl = dependencyAccessUrl(installState);
-  const ltx25Requested = requested.some((id) => id === 'ltx25' || id === 'ltx25quality')
-    || setupHfPendingComponents.some((id) => id === 'ltx25' || id === 'ltx25quality');
+  const ltx25Requested = requested.some((id) => id === 'ltx25' || id === 'ltx25quality' || id === 'ltx25alpha')
+    || setupHfPendingComponents.some((id) => id === 'ltx25' || id === 'ltx25quality' || id === 'ltx25alpha');
   card.hidden = !state.profileIsOwner || (!ltx25Requested && !accessUrl);
   if (card.hidden) return;
 
@@ -37287,7 +38932,9 @@ function renderSetupHfAccess(installState = setupDependencyState) {
       ? 'A read token is saved for the official LTX 2.5 downloads.'
       : 'LTX 2.5 requires accepted model access and a read token.');
   const link = $('#setupHfAccessLink');
-  link.href = accessUrl || 'https://huggingface.co/Lightricks/LTX-2.5';
+  const alphaRequested = [...requested, ...setupHfPendingComponents].includes('ltx25alpha');
+  if (alphaRequested && !accessUrl) $('#setupHfAccessCopy').textContent = 'Accept access to both LTX 2.5 and Alpha Gen, then save a read token. Alpha Gen uses large BF16 weights.';
+  link.href = accessUrl || (alphaRequested ? 'https://huggingface.co/Lightricks/LTX-2.5-22b-IC-LoRA-Alpha-Gen' : 'https://huggingface.co/Lightricks/LTX-2.5');
   link.textContent = accessUrl ? 'Open model page' : 'Accept model terms';
   input.placeholder = configured ? 'Saved · paste a new token to replace it' : 'Paste an hf_ read token';
 
@@ -37947,7 +39594,7 @@ async function startSetupDependencies(components) {
   const requested = [...new Set((components || []).filter(Boolean))];
   if (!requested.length) return false;
   if (setupInstallStarting) return false;
-  if (requested.some((id) => id === 'ltx25' || id === 'ltx25quality') && !setupHfTokenConfigured()) {
+  if (requested.some((id) => id === 'ltx25' || id === 'ltx25quality' || id === 'ltx25alpha') && !setupHfTokenConfigured()) {
     setupHfPendingComponents = requested;
     setupHfTokenFeedback = 'Paste a Hugging Face read token to continue this installation.';
     setupHfTokenFeedbackKind = 'bad';
@@ -38395,7 +40042,27 @@ $('#dependencyOpenSetup').addEventListener('click', () => {
   $('#settingsSheet').classList.remove('show');
   openInitialSetup({ returnToSettings: true });
 });
+async function openNativePhoneAccess() {
+  const mobile = NativeAdapter.phoneAccess(lastMeta?.native?.mobile);
+  const result = openAppDialog({
+    title: 'Phone access',
+    message: mobile.message,
+    confirmLabel: mobile.url ? 'Copy link' : 'Done',
+    cancelLabel: 'Close',
+  });
+  if (mobile.url) {
+    const link = document.createElement('a');
+    link.href = mobile.url; link.textContent = mobile.url; link.target = '_blank'; link.rel = 'noopener noreferrer';
+    $('#appDialogCopy').append(document.createElement('br'), link);
+  }
+  if (await result === true && mobile.url) {
+    try { await copyTextToClipboard(mobile.url); toast('Phone link copied'); }
+    catch { toast('Could not copy the phone link', true); }
+  }
+}
+
 $('#phoneAccessOpen').addEventListener('click', () => {
+  if (nativeBackend()) { void openNativePhoneAccess(); return; }
   $('#settingsSheet').classList.remove('show');
   openInitialSetup({
     step: 'finish',
@@ -38507,6 +40174,15 @@ function renderGenerationSetupEntry() {
   if (!entry) return;
   const copy = $('#generationSetupSettingsCopy');
   const status = $('#generationSetupSettingsStatus');
+  if (nativeBackend()) {
+    const readiness = nativeReadiness();
+    const stateName = readiness.ready ? 'ready' : readiness.busy ? 'working' : 'attention';
+    entry.dataset.state = stateName;
+    status.textContent = readiness.ready ? 'Ready' : readiness.busy ? 'Downloading' : 'Models';
+    copy.textContent = readiness.message;
+    renderSystemInstallationSummary(stateName, status.textContent, readiness.message);
+    return;
+  }
   const dependency = lastMeta?.dependencies || {};
   const install = dependency.install || {};
   const missing = dependencyMissingLabels();
@@ -38564,6 +40240,7 @@ function renderDependencyManager() {
   renderGenerationSetupEntry();
   const card = $('#dependencyManagerCard');
   if (!card) return;
+  if (nativeBackend()) { card.hidden = true; return; }
   const dependency = (lastMeta && lastMeta.dependencies) || {};
   const installState = dependency.install || { state: 'idle', phase: 'idle' };
   const missing = dependencyMissingLabels();
@@ -38673,6 +40350,7 @@ function renderDependencyManager() {
 }
 
 function scheduleDependencyPoll() {
+  if (nativeBackend()) return;
   clearTimeout(dependencyPollTimer);
   const install = lastMeta && lastMeta.dependencies && lastMeta.dependencies.install;
   if (!install || !['running', 'cancelling', 'restarting'].includes(install.state)) return;
@@ -38689,6 +40367,7 @@ function scheduleDependencyPoll() {
 }
 
 function renderSam3Dependency() {
+  if (nativeBackend()) { const card = $('#sam3DependencyCard'); if (card) card.hidden = true; return; }
   const card = $('#sam3DependencyCard');
   if (!card) return;
   const missing = (lastMeta && lastMeta.missing && lastMeta.missing.smartmask) || [];
@@ -38747,7 +40426,14 @@ async function loadMeta(refresh, afterRestart = false) {
     if (afterRestart) query.set('afterRestart', '1');
     const queryString = query.toString();
     lastMeta = await api('/api/meta' + (queryString ? `?${queryString}` : ''));
+    renderSmartFeatureAccess();
+    videoFinishingMetadataReady = true;
     renderAppRelease(lastMeta.app || {});
+    state.backend = lastMeta.backend === 'native' ? 'native' : 'comfy';
+    if (nativeBackend()) {
+      NativeAdapter.normalize(state, lastMeta?.native);
+      window.MixNativeModels?.update(lastMeta.native);
+    }
     state.connOk = lastMeta.ok;
     state.metaLoras = lastMeta.loras || [];
     state.metaLorasInfo = lastMeta.lorasInfo || {};
@@ -38762,7 +40448,9 @@ async function loadMeta(refresh, afterRestart = false) {
     }
     applyH3TurboCanvasProfile();
     renderFeatureVisibility();
+    if (nativeBackend()) { syncNavigation(); computeDims(); updateVideoPanels(); renderRefs(); }
     $('#connDot').className = 'conn-dot ' + (lastMeta.ok ? 'ok' : 'bad');
+    $('#connDot').title = nativeBackend() ? 'Mix Studio connection' : 'ComfyUI connection';
     renderKrea2Mode();
     renderLoras();
     renderSam3Dependency();
@@ -38774,6 +40462,9 @@ async function loadMeta(refresh, afterRestart = false) {
     renderDims();
     $('#genLbl').textContent = genLabel();
     scheduleDependencyPoll();
+    applyNativeControls();
+    renderEditUpscale();
+    if ($('#upscaleSheet')?.classList.contains('show')) renderUpscaleMode();
   } catch {
     state.connOk = false;
     $('#connDot').className = 'conn-dot bad';
@@ -38896,12 +40587,17 @@ function renderHealth() {
   renderGenerationSetupEntry();
   const el = $('#healthList');
   if (!lastMeta) { el.innerHTML = ''; return; }
+  if (nativeBackend()) {
+    const readiness = nativeReadiness();
+    el.textContent = `${readiness.message} ${state.metaLoras.length} LoRAs available.`;
+    return;
+  }
   if (!lastMeta.ok) {
     el.innerHTML = `<span class="bad">● Can't reach ComfyUI</span> — ${escapeHtml(lastMeta.error || '')}<br>Make sure ComfyUI is running on the desktop.`;
     return;
   }
   const rows = [`<span class="ok">● Connected</span> — ${state.metaLoras.length} LoRAs found`];
-  const labels = { core: 'Core nodes', enhance: 'Prompt enhance (TextGenerate)', promptai: 'Local Prompt AI', klein: 'Edit (Flux 2 Klein) nodes', qwenedit: 'Edit (Qwen Image Edit) nodes', regional: 'Krea2 regional prompting nodes', krea2inpaint: 'Krea2 Fill nodes', krea2ref: 'Krea 2 Identity Edit nodes', krea2remix: 'Krea 2 Remix (Rebalance) nodes', krea2outpaint: 'Krea 2 Expand nodes', editoutpaint: 'Klein / Qwen Expand nodes', smartmask: 'Smart Mask (SAM3) nodes', upscale: 'SeedVR2 nodes', ultimateupscale: 'Ultimate SD Upscale nodes', video: 'LTX 2.3 video nodes', ltx25: 'LTX 2.5 native nodes', ltx25quality: 'LTX 2.5 Quality guidance nodes', h3: 'MiniMax H3 native nodes', h3turbo: 'MiniMax H3 Turbo creator nodes', h3turbor2v: 'MiniMax H3 Reference Turbo sampler', h3context: 'MiniMax H3 Motion Context nodes', h3r2v: 'MiniMax H3 reference-input nodes', h3sage: 'MiniMax H3 SageAttention patch', h3sla: 'MiniMax H3 SLA Sparse Attention nodes', ltxdirector: 'LTX Director nodes', videoedit: 'LTX Edit guide-video nodes', video4k: 'RTX 4K pass (optional)', rife: 'RIFE frame interpolation nodes', wan: 'Wan 2.2 nodes', wananimate2: 'Wan Animate 2 native nodes', eros: '10Eros DMD nodes', scail: 'SCAIL 2 motion transfer nodes', scailinfinity: 'SCAIL 2 Infinity node', faceid: 'LTX Face ID (BFS) nodes' };
+  const labels = { core: 'Core nodes', enhance: 'Prompt enhance (TextGenerate)', promptai: 'Local Prompt AI', klein: 'Edit (Flux 2 Klein) nodes', qwenedit: 'Edit (Qwen Image Edit) nodes', regional: 'Krea2 regional prompting nodes', krea2inpaint: 'Krea2 Fill nodes', krea2ref: 'Krea 2 Identity Edit nodes', krea2remix: 'Krea 2 Remix (Rebalance) nodes', krea2outpaint: 'Krea 2 Expand nodes', editoutpaint: 'Klein / Qwen Expand nodes', smartmask: 'Smart Mask (SAM3) nodes', upscale: 'SeedVR2 nodes', ultimateupscale: 'Ultimate SD Upscale nodes', video: 'LTX 2.3 video nodes', ltx25: 'LTX 2.5 native nodes', ltx25quality: 'LTX 2.5 Quality guidance nodes', ltx25alpha: 'LTX 2.5 Alpha Gen nodes', h3: 'MiniMax H3 native nodes', h3turbo: 'MiniMax H3 Turbo creator nodes', h3turbor2v: 'MiniMax H3 Reference Turbo sampler', h3context: 'MiniMax H3 Motion Context nodes', h3r2v: 'MiniMax H3 reference-input nodes', h3sage: 'MiniMax H3 SageAttention patch', h3sla: 'MiniMax H3 SLA Sparse Attention nodes', ltxdirector: 'LTX Director nodes', videoedit: 'LTX Edit guide-video nodes', video4k: 'RTX 4K pass (optional)', rife: 'RIFE frame interpolation nodes', wan: 'Wan 2.2 nodes', wananimate2: 'Wan Animate 2 native nodes', eros: '10Eros DMD nodes', scail: 'SCAIL 2 motion transfer nodes', scailinfinity: 'SCAIL 2 Infinity node', faceid: 'LTX Face ID (BFS) nodes' };
   for (const [group, missing] of Object.entries(lastMeta.missing || {})) {
     if (group === 'smartmask') continue; // The actionable installer card above owns this status.
     const label = labels[group] || group.replace(/([a-z])([A-Z])/g, '$1 $2');
@@ -38987,11 +40683,10 @@ connectEvents();
 if (Analytics) Analytics.init();
 if (SupportPrompt) SupportPrompt.init();
 loadMeta();
-refreshGallery(true);
 setInterval(() => {
   if (!document.hidden) loadMeta();
 }, 30000);
 refreshQueue().catch(() => { /* noop */ });
 setInterval(() => {
-  if (!document.hidden) refreshQueue().catch(() => { /* noop */ });
+  if (!document.hidden && !queueHardwareVisible()) refreshQueue().catch(() => { /* noop */ });
 }, 15000);

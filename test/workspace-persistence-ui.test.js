@@ -101,7 +101,7 @@ test('new profiles start blank instead of loading a global or outgoing workspace
 });
 
 test('intentional reloads cannot recreate or overwrite workspace storage on pagehide', () => {
-  assert.match(app, /function saveForm\(\) \{\r?\n  const key = formKey\(\);\r?\n  if \(suppressWorkspaceAutosave \|\| !key\) return;/);
+  assert.match(app, /function saveForm\(\) \{\r?\n  const key = formKey\(\);\r?\n  if \(suppressWorkspaceAutosave \|\| !key\) return false;/);
   assert.match(app, /function reloadWithoutWorkspaceAutosave\(\) \{\r?\n  suppressWorkspaceAutosave = true;\r?\n  location\.reload\(\);\r?\n\}/);
   assert.match(app, /window\.addEventListener\('pagehide', saveForm\)/);
   assert.match(app, /window\.addEventListener\('storage',[\s\S]*event\.key !== 'ks-profile-id'[\s\S]*reloadWithoutWorkspaceAutosave\(\)/);
@@ -109,7 +109,7 @@ test('intentional reloads cannot recreate or overwrite workspace storage on page
 
 test('interactive controls use the shared SVG language instead of emoji icons', () => {
   assert.doesNotMatch(app + html, /[\u{1F300}-\u{1FAFF}]|✨/u);
-  assert.match(app, /motionButtonMarkup = \(result\) => `\$\{actionIconMarkup\(result \? 'video' : 'motion'\)\}/);
+  assert.match(app, /\$\{actionIconMarkup\('motion'\)\}<span>Motion input<\/span>/);
   assert.match(app, /actionIconMarkup\('delete'\)/);
   assert.match(html, /id="seedDice"[\s\S]*?<svg/);
 });

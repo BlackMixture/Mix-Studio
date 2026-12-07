@@ -8,6 +8,8 @@ let splatRefreshing = false;
 let splatView = 'video';
 let splatWasActive = false;
 let splatProfileId = null;
+let splatViewerSceneId = null;
+let splatViewerRefinementId = null;
 const splatDesktop = matchMedia('(min-width:1180px)');
 function splatModeActive() { return state.view === 'create' && state.createMode === 'splat' && experimentalFeaturesEnabled(); }
 function splatMessage(text) { const message = $('#splatProgressText'); message.textContent = text; message.hidden = !text; }
@@ -16,7 +18,8 @@ function renderSplatWorkspace() {
   const profileId = state.profile?.id || null;
   if (splatProfileId !== profileId) {
     splatProfileId = profileId; splatSelection = null; splatSource = null; splatStatus = null;
-    $('#splatLibraryViewerSheet').classList.remove('show'); $('#splatLibraryViewerFrame').removeAttribute('src');
+    if (state.currentMedia?.type === 'splat') closeLightbox(true);
+    else resetLibrarySplat();
     $('#splatViewerFrame').removeAttribute('src'); $('#splatOrbitVideo').removeAttribute('src'); $('#splatPhotoPreview').removeAttribute('src'); $('#splatPhotoPreview').hidden = true; $('#splatPhotoLabel').textContent = 'Choose image'; $('#splatPhotoIcon').hidden = false;
     if (splatSourceUrl) URL.revokeObjectURL(splatSourceUrl); splatSourceUrl = '';
   }
@@ -83,7 +86,7 @@ function renderSplatResult() {
   const frame=$('#splatViewerFrame');
   frame.hidden=!show3d;
   const url=has3d?'/splats.html?id='+encodeURIComponent(record.id):'';
-  const inlineVisible = show3d && splatModeActive() && !$('#splatLibraryViewerSheet').classList.contains('show');
+  const inlineVisible = show3d && splatModeActive() && !($('#lightbox').classList.contains('show') && state.currentMedia?.type === 'splat');
   if(inlineVisible && frame.getAttribute('src')!==url) frame.src=url;
   if(!inlineVisible) frame.removeAttribute('src');
   $('#splatResultEmpty').hidden=show3d || hasVideo;
@@ -138,8 +141,6 @@ setInterval(()=>{if(splatModeActive() && !document.hidden)void refreshSplats();}
 renderSplatWorkspace();
 
 // The splat is another media selection in the shared gallery preview.
-let splatViewerSceneId = null;
-let splatViewerRefinementId = null;
 function resetLibrarySplat() {
   $('#splatLibraryViewerFrame').hidden = true;
   $('#splatLibraryViewerFrame').removeAttribute('src');

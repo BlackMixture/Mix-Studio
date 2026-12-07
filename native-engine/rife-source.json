@@ -1,0 +1,21 @@
+{
+  "repository": "https://github.com/Fannovel16/ComfyUI-Frame-Interpolation",
+  "revision": "26545cc2dd95bc3d27f056016300673bdeee78f5",
+  "file": "vfi_models/rife/rife_arch.py",
+  "upstreamSha256": "1cb6a4ef8f38b12cbfc260df4f8656a92e5c89f0e764b8f2339beb411147311c",
+  "adaptedSha256": "5067343dd6a7152feba414573ae0266c1c186d19ba95d35f26e6b4224e954cd8",
+  "license": "MIT",
+  "licenseFile": "LICENSE-RIFE.txt",
+  "upstreamCredits": [
+    "https://github.com/hzwer/Practical-RIFE",
+    "https://github.com/HolyWu/vs-rife"
+  ],
+  "changes": [
+    "Remove unused training imports and application-global device initialization.",
+    "Allocate warp grids on the input tensor device; clear cache between jobs.",
+    "Normalize trailing whitespace."
+  ],
+  "supportedCheckpoint": "rife49.pth",
+  "architecture": "4.7",
+  "modelWeightsBundled": false
+}

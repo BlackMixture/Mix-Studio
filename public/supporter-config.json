@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "mode": "off",
+  "serviceUrl": "",
+  "publicKeys": {},
+  "tiers": ["supporter"],
+  "exclusive": {},
+  "revoked": [],
+  "supportUrl": "https://www.patreon.com/BlackMixture"
+}

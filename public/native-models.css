@@ -1,0 +1,60 @@
+/* Standalone model storage uses the existing Mix Studio sheet and field styles. */
+html[data-backend="native"] [hidden],
+#nativeModelsBtn[hidden], #settingsNativeModels[hidden], [data-native-upscale][hidden], #upSeedField[hidden],
+#nativeModelsSheet [hidden], #nativeModelPickerSheet [hidden] { display: none !important; }
+#nativeModelsSheet { z-index: 85; }
+#nativeModelPickerSheet { z-index: 86; }
+.native-models-panel { max-width: 720px; }
+.native-models-panel .settings-group { margin-top: 16px; }
+.native-models-panel summary { cursor: pointer; font-size: 13px; font-weight: 800; padding: 12px 0; }
+.native-model-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
+.native-model-actions .settings-note { margin: 0; }
+.native-model-path { overflow-wrap: anywhere; }
+.native-model-location, .native-model-role, .native-model-download-file { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--line); font-size: 12px; }
+.native-model-location > span, .native-model-download-file > a { min-width: 0; overflow-wrap: anywhere; }
+.native-model-location button { flex-shrink: 0; }
+.native-model-role > span { flex: 0 0 130px; color: var(--muted); }
+.native-model-choice { min-width: 0; width: 100%; border: 1px solid var(--line); border-radius: 12px; padding: 12px; background: var(--panel); color: var(--ink); text-align: left; font: inherit; cursor: pointer; overflow-wrap: anywhere; }
+.native-model-choice small { display: block; color: var(--muted-2); margin-top: 5px; }
+.native-model-choice:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
+.native-model-choice:disabled { cursor: default; color: var(--muted-2); }
+.native-model-choices { display: grid; gap: 8px; max-height: 60vh; overflow-y: auto; }
+#nativeModelPlan { margin-top: 20px; padding-top: 12px; border-top: 1px solid var(--line); }
+#nativeModelPlan h4 { margin: 0 0 12px; font-size: 14px; }
+#nativeModelPlanFiles a { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
+#nativeModelPlanFiles small { flex-shrink: 0; }
+#nativeModelProgress { width: 100%; height: 6px; accent-color: var(--ink); margin-bottom: 12px; }
+#nativeModelsError:empty { display: none; }
+@media (max-width: 520px) { .native-model-role { align-items: stretch; flex-direction: column; gap: 6px; } .native-model-role > span { flex-basis: auto; } }
+
+.native-model-review-actions { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; margin: 0 0 12px; }
+.native-model-review-actions .action-btn { text-align: left; min-height: 40px; }
+.native-model-download-file > span { min-width: 0; overflow-wrap: anywhere; }
+.native-model-download-file > small { color: var(--muted); text-align: right; }
+#nativeModelPlanTitle { scroll-margin-top: 20px; }
+#nativeModelPlanTitle:focus { outline: none; }
+#nativeModelReuse { margin: 8px 0; }
+#nativeModelPlanReuse .native-model-download-file { align-items: flex-start; }
+#nativeModelPlanReuse small { max-width: 40%; }
+#nativeModelDownloadProgress { padding-top: 14px; border-top: 1px solid var(--line); margin-top: 14px; }
+#nativeModelDownloadLabel, #nativeModelDownloadDetail { overflow-wrap: anywhere; }
+#nativeModelDownloadDetail:empty { display: none; }
+.native-model-block { padding: 10px 0; }
+.native-model-block p { margin: 0 0 8px; }
+.native-model-block > a { display: inline-block; margin: 8px 12px; color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
+#nativeModelPlan button:focus-visible, #nativeModelDownloadProgress button:focus-visible, .native-model-review-actions button:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+
+#nativeModelAccess { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line); }
+#nativeModelAccess h4 { font-size: 14px; margin: 0 0 8px; }
+#nativeModelAccess a { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; font-size: 12px; }
+#nativeModelAccess input { width: 100%; }
+
+.native-model-access-sources { display: grid; gap: 8px; margin: 8px 0 12px; overflow-wrap: anywhere; }
+.native-model-access-sources:empty { display: none; }
+
+#nativeModelUnknownReview { margin: 12px 0 18px; padding: 14px 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+#nativeModelUnknownFiles { max-height: 240px; overflow-y: auto; padding-right: 6px; }
+#nativeModelUnknownFiles:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
+#nativeModelUnknownFiles .native-model-download-file { align-items: flex-start; }
+#nativeModelUnknownFiles small { white-space: nowrap; flex-shrink: 0; }
+#nativeModelUnknownConfirm { min-height: 44px; height: auto; white-space: normal; text-align: left; }

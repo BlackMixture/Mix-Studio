@@ -1,0 +1,41 @@
+.desktop-settings[hidden], .desktop-settings [hidden] { display: none !important; }
+.desktop-settings { min-width: 0; margin-bottom: 22px; }
+.desktop-settings .settings-note { margin: 0 0 12px; line-height: 1.55; }
+.desktop-settings .settings-preference-summary { gap: 12px; }
+.desktop-settings .settings-preference-summary-copy { min-width: 0; }
+.desktop-settings-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.desktop-settings-actions:empty { display: none; }
+.desktop-settings .action-btn { min-height: 36px; padding: 8px 12px; font-size: 11px; line-height: 1.35; }
+.desktop-settings button:focus-visible, .desktop-settings summary:focus-visible, .desktop-settings input:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; border-radius: 8px; }
+.desktop-settings button:disabled { color: var(--muted); cursor: not-allowed; }
+.desktop-settings-error { margin: 0 0 14px; color: var(--danger, #f28b82); font-size: 12px; overflow-wrap: anywhere; }
+.desktop-settings-advanced { margin-top: 16px; border-top: 1px solid var(--line); padding-top: 12px; }
+.desktop-settings-advanced > summary { cursor: pointer; color: var(--ink-soft); font-size: 11px; font-weight: 750; padding: 4px 0; }
+.desktop-settings-advanced[open] > summary { margin-bottom: 12px; }
+.desktop-settings-options, .desktop-settings-channel { margin: 0 0 14px; padding: 0; border: 0; min-width: 0; }
+.desktop-settings-options > legend, .desktop-settings-channel > legend { color: var(--muted); font-size: 10px; font-weight: 700; margin-bottom: 8px; }
+.desktop-settings-options > label { display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; margin-bottom: 6px; border: 1px solid var(--line); border-radius: 10px; cursor: pointer; }
+.desktop-settings-options > label:has(input:checked) { border-color: var(--ink-soft); background: var(--panel); }
+.desktop-settings-options input { flex: 0 0 auto; width: 14px; height: 14px; margin: 2px 0 0; accent-color: var(--ink); }
+.desktop-settings-options label > span { min-width: 0; display: grid; gap: 4px; }
+.desktop-settings-options strong { color: var(--ink-soft); font-size: 11px; font-weight: 750; }
+.desktop-settings-options small { color: var(--muted); font-size: 10px; line-height: 1.5; }
+.desktop-settings-channel { display: flex; gap: 6px; flex-wrap: nowrap; }
+.desktop-settings-channel label { position: relative; display: inline-flex; cursor: pointer; }
+.desktop-settings-channel input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+.desktop-settings-channel span { display: block; padding: 8px 16px; border-radius: 9px; border: 1px solid var(--line); font-size: 11px; font-weight: 750; color: var(--muted); }
+.desktop-settings-channel input:checked + span { background: var(--ink); border-color: var(--ink); color: var(--bg, #000); }
+.desktop-settings-channel input:focus-visible + span { outline: 2px solid var(--ink-soft); outline-offset: 3px; }
+.desktop-settings-channel input:disabled + span { cursor: not-allowed; color: var(--muted); background: var(--panel); }
+.desktop-settings-path { min-width: 0; margin-bottom: 12px; }
+.desktop-settings-path > span { display: block; color: var(--muted); font-size: 10px; font-weight: 700; margin-bottom: 4px; }
+.desktop-settings-path p { margin: 0; color: var(--ink-soft); font-size: 11px; line-height: 1.5; overflow-wrap: anywhere; }
+.desktop-settings-path + .desktop-settings-actions { margin-top: 14px; }
+.desktop-settings-actions + .settings-note { margin-top: 12px; }
+.desktop-settings-url { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; margin-bottom: 12px; }
+.desktop-settings-url input { min-width: 0; width: 100%; font-size: 11px; }
+.desktop-settings-phone-qr { display: grid; justify-items: start; gap: 10px; margin: 0 0 16px; }
+.desktop-settings-phone-qr canvas { display: block; width: 174px; height: 174px; max-width: 100%; object-fit: contain; background: #fff; border-radius: 8px; image-rendering: pixelated; }
+.desktop-settings-phone-qr figcaption { color: var(--muted); font-size: 11px; line-height: 1.5; }
+.desktop-settings progress { display: block; width: 100%; height: 6px; margin-bottom: 10px; accent-color: var(--ink); }
+.desktop-settings-progress > span { display: block; color: var(--muted); font-size: 11px; line-height: 1.5; margin-bottom: 12px; }

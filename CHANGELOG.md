@@ -4,6 +4,40 @@
 
 No pending changes.
 
+## 1.4.0-alpha.11 - 2026-12-06
+
+### Desktop app preview
+
+- Mix Studio now builds as a Windows desktop app with its own installer. Choose the built-in generation engine, a managed ComfyUI, or connect a ComfyUI you already run.
+- The built-in engine includes Krea 2, Qwen Image Edit, MiniMax H3, LTX 2.5, Wan 2.2, SCAIL, Face ID and image and video upscaling without a separate ComfyUI install. It is a preview: not every workflow has been re-tested in this build.
+- Add models from any folder or drive in Models & storage. Files stay where they are.
+- Open Studio on your phone by scanning the QR code in the desktop app.
+- This preview is unsigned, so Windows shows a warning during install and in-app desktop updates stay off. Install newer previews manually.
+- Smart mode now runs in the built-in engine. The Krea 2 text encoder writes the production plan on your GPU, Krea 2 makes the reference sheets and MiniMax H3 renders each clip, with no ComfyUI and no cloud provider. Turn it on in Preferences. Your own reference images work too once the Identity Edit LoRA is in a model folder.
+- Krea 2 Edit now runs in the built-in engine. Add the Identity Edit LoRA to a model folder and it appears in Edit, with one or two reference images. Krea 2 Remix is built in as well and needs no extra model.
+- Flux Klein 9B and 4B editing now run in the built-in engine from the model files you already have.
+- Style guidance in Create now runs in the built-in engine.
+- The camera angle tool works with Klein in the built-in engine.
+- The prompt assistant, image to prompt and image to motion prompt now work in the built-in engine with no Prompt AI provider. The Krea 2 text encoder writes them on your GPU.
+- Painted masks work with Klein in the built-in engine, and the mask tools now show for Klein in Edit.
+- Expand works with Klein in the built-in engine.
+- Enhance and Auto Motion now work in the built-in engine with no Prompt AI provider, for video, Qwen and Krea 2 image guides.
+- Models can now download a neural upscaler (RealESRGAN x4plus), the Krea 2 depth guide models and the LTX Face ID models, and has a Smart Select group that downloads SAM 3.1 Multiplex.
+- Sequential edits work in the built-in engine. Each step edits the result of the step before it.
+- Camera move chips now work with LTX 2.5, Wan 2.2 and 10Eros in the built-in engine. They used to stop the generation with an error.
+- Fixed ComfyUI compatibility failing to start after setup when Mix Studio is installed in a normal Windows user profile. Its folders were too deep for Windows to load.
+- Fixed setup refusing to start in builds made from a Windows checkout that rewrote line endings.
+- Settings and the setup screen now say what the built-in engine includes and what it does not cover yet.
+
+### Supporter access
+
+- Added the groundwork for supporter extras. Every feature remains free in this build.
+- When a build includes supporter extras, unlock them in Settings → System → Supporter access with a supporter key or by connecting Patreon.
+
+### Restored from the 1.4.0-alpha.10 desktop build
+
+- The desktop app source was recovered from the installed alpha.10 build and now lives in the repository with its build setup.
+- Includes the comparison zoom and memory guidance fixes from the main branch.
 ## 1.3.0 - 2026-09-24
 
 ### Experimental photo to 3D

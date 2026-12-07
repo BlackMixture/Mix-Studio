@@ -60,7 +60,7 @@ test('generation setup opens directly on the LTX 2.5 requirements', () => {
   assert.match(app, /Update ComfyUI to the latest stable build before using LTX 2\.5/);
   assert.match(html, /id="setupCoreUpdateTitle"/);
   assert.match(app, /\$\('#setupCoreUpdateTitle'\)\.textContent = ltx25CoreBlocked[\s\S]*'Update ComfyUI before using LTX 2\.5'/);
-  assert.match(app, /components: \['h3'[\s\S]*'ltx25', 'ltx25quality', 'video'/);
+  assert.match(app, /components: \['h3'[\s\S]*'ltx25', 'ltx25quality', 'ltx25alpha', 'video'/);
 });
 
 test('LTX 2.5 setup accepts Hugging Face access without leaving the installer', () => {
@@ -69,7 +69,7 @@ test('LTX 2.5 setup accepts Hugging Face access without leaving the installer', 
   }
   assert.match(server, /huggingFace:\s*\{[\s\S]{0,120}tokenConfigured: !!String\(settings\.hfToken \|\| process\.env\.HF_TOKEN/);
   assert.match(server, /Only the owner profile can change the shared Hugging Face token/);
-  assert.match(app, /requested\.some\(\(id\) => id === 'ltx25' \|\| id === 'ltx25quality'\) && !setupHfTokenConfigured\(\)/);
+  assert.match(app, /requested\.some\(\(id\) => id === 'ltx25' \|\| id === 'ltx25quality' \|\| id === 'ltx25alpha'\)\s*&& !setupHfTokenConfigured\(\)/);
   assert.match(app, /JSON\.stringify\(\{ hfToken: token \}\)/);
   assert.match(app, /setupHfPendingComponents[\s\S]{0,220}Save & install/);
   assert.match(style, /\.setup-hf-access\s*\{/);

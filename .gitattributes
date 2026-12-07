@@ -1,0 +1,12 @@
+# The desktop app verifies some of these files by hash and ships the rest
+# byte-for-byte, so they must check out with the same line endings on every
+# computer. Without this, a Windows checkout with autocrlf builds an app that
+# refuses to set up ("The required components do not match this application").
+native-engine/** text=auto eol=lf
+desktop/** text=auto eol=lf
+third-party/** -text
+companion/** -text
+*.pt binary
+*.safetensors binary
+*.apk binary
+*.ico binary

@@ -1,0 +1,23 @@
+# Python 3.12. Install the selected official CUDA torch wheel first; its local
+# +cu126/+cu130 version satisfies the public torch pin below.
+# Package versions and constraints checked against official PyPI on 2026-10-21.
+torch==2.14.1
+diffusers==0.41.0
+transformers==5.20.2
+accelerate==1.15.0
+huggingface-hub==1.33.0
+safetensors==0.8.0
+Pillow==13.0.0
+torchvision==0.29.1
+torchsde==0.2.6
+einops==0.8.2
+sentencepiece==0.2.2
+scipy==1.18.1
+psutil==7.2.2
+comfy-kitchen==0.2.39
+comfy-aimdo==0.5.6
+simpleeval==1.0.8
+blake3==1.0.11
+PyYAML==6.0.3
+av==19.0.2
+spandrel==0.4.2
