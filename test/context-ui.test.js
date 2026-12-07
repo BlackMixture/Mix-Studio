@@ -101,7 +101,7 @@ test('generation media inputs offer device upload or reusable Library assets', (
   assert.match(appJs, /function uploadInputAsset\(blob, filename\)/);
   assert.match(appJs, /request\.upload\.addEventListener\('progress'/);
   assert.match(appJs, /detail\.textContent = 'Available after refresh'/);
-  assert.match(appJs, /const res = await uploadInputAsset\(file, file\.name \|\| 'file\.bin', \{ catalog: true \}\)/);
+  assert.match(appJs, /const res = await uploadInputAsset\(file, file\.name \|\| 'file\.bin', \{ catalog: true, requestContext: options\.requestContext \}\)/);
   assert.match(styleCss, /\.asset-picker-kind-filter/);
   assert.doesNotMatch(styleCss, /\.asset-picker-kind-filter button\.active/);
 });

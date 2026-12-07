@@ -187,12 +187,13 @@ test('restart polling waits for a new server instance instead of reloading the s
 
 test('semantic app versions are visible in the drawer and System settings', () => {
   const drawer = html.match(/<div class="app-drawer-shell"([\s\S]*?)<\/aside>/)?.[1] || '';
-  const systemPane = html.match(/id="settingsPaneSystem"([\s\S]*?)<\/section>/)?.[1] || '';
-  assert.match(drawer, /id="appVersionLabel"/);
-  assert.match(systemPane, /Release updates[\s\S]*id="settingsUpdatesStatus"[\s\S]*Installed[\s\S]*id="settingsAppVersion"/);
+  const systemPane = (html.split('id="settingsPaneSystem"')[1] || '').split('<section class="settings-pane"')[0];
+  assert.doesNotMatch(drawer, /id="appVersionLabel"/, 'the desktop build moved the version next to Update app in System settings');
+  assert.match(html, /id="appUpdateBtn"[\s\S]{0,900}id="appVersionLabel"/);
+  assert.match(systemPane, /Release updates[\s\S]*id="settingsUpdatesStatus"[\s\S]*Loaded interface[\s\S]*id="settingsAppVersion"/);
 
   const releaseRenderer = app.slice(app.indexOf('function renderAppRelease('), app.indexOf('\nfunction renderAppUpdateAccess('));
-  assert.match(releaseRenderer, /formatAppVersion\(state\.appRelease\.version, state\.appRelease\.revision\)/);
+  assert.match(releaseRenderer, /formatAppVersion\(loaded\.version, loaded\.revision\)/);
   assert.match(releaseRenderer, /\$\('#appVersionLabel'\)/);
   assert.match(releaseRenderer, /\$\('#settingsAppVersion'\)/);
   assert.match(app, /lastMeta = await api\('\/api\/meta'[\s\S]{0,220}renderAppRelease\(lastMeta\.app \|\| \{\}\)/);

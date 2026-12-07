@@ -66,6 +66,6 @@ test('desktop side library previews play on hover without restoring background a
 
 test('background polling pauses while the app is hidden', () => {
   assert.match(app, /if \(!document\.hidden\) loadMeta\(\)/);
-  assert.match(app, /if \(!document\.hidden\) refreshQueue\(\)/);
+  assert.match(app, /if \(!document\.hidden && !queueHardwareVisible\(\)\) refreshQueue\(\)/);
   assert.match(app, /state\.profile && !document\.hidden/);
 });

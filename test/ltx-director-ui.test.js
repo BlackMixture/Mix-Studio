@@ -372,7 +372,14 @@ test('Director settings use centered app-native animated switches', () => {
     assert.match(control, /role="switch"/);
     assert.match(control, /aria-checked="(?:true|false)"/);
   }
-  assert.doesNotMatch(html.match(/<div class="sheet director-sheet director-modal-sheet" id="directorSettingsSheet">[\s\S]*?<\/div>\s*<\/div>\s*<div class="sheet/s)?.[0] || '', /type="checkbox"/);
+  const directorSettingsStart = html.lastIndexOf('<div', html.indexOf('id="directorSettingsSheet"'));
+  let directorSettings = '';
+  for (let depth = 0, tag = /<\/?div\b/g, match = (tag.lastIndex = directorSettingsStart, tag.exec(html)); match; match = tag.exec(html)) {
+    depth += match[0] === '<div' ? 1 : -1;
+    if (depth === 0) { directorSettings = html.slice(directorSettingsStart, match.index); break; }
+  }
+  assert.ok(directorSettings.length > 200, 'found the Director settings dialog');
+  assert.doesNotMatch(directorSettings, /type="checkbox"/);
   assert.match(app, /function wireDirectorToggle\(id, onChange\)/);
   assert.match(css, /\.director-modal-sheet\s*\{[^}]*align-items:\s*center/);
   assert.match(css, /\.director-setting-toggle\[aria-checked="true"\]/);

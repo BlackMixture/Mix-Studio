@@ -38,7 +38,7 @@ test('profile preferences save separately from machine model settings', () => {
   assert.match(server, /mergeContextOverrides\(learned/);
   assert.match(server, /assetPicker: normalizeAssetPickerPreferences/);
   assert.match(app, /rememberRecentlyUsedAssets\(chosen\)/);
-  assert.match(app, /async function loadUserPreferences\(\)/);
+  assert.match(app, /async function loadUserPreferences\(options = \{\}\)/);
   assert.match(app, /async function saveUserPreferences\(options = \{\}\)/);
   assert.match(app, /await saveUserPreferences\(\{ refreshContext: false \}\)/);
 });

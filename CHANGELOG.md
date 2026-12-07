@@ -4,6 +4,25 @@
 
 No pending changes.
 
+## 1.4.0-alpha.11 - 2026-12-06
+
+### Desktop app preview
+
+- Mix Studio now builds as a Windows desktop app with its own installer. Choose the built-in generation engine, a managed ComfyUI, or connect a ComfyUI you already run.
+- The built-in engine includes Krea 2, Qwen Image Edit, MiniMax H3, LTX 2.5, Wan 2.2, SCAIL, Face ID and image and video upscaling without a separate ComfyUI install. It is a preview: not every workflow has been re-tested in this build.
+- Add models from any folder or drive in Models & storage. Files stay where they are.
+- Open Studio on your phone by scanning the QR code in the desktop app.
+- This preview is unsigned, so Windows shows a warning during install and in-app desktop updates stay off. Install newer previews manually.
+
+### Supporter access
+
+- Added the groundwork for supporter extras. Every feature remains free in this build.
+- When a build includes supporter extras, unlock them in Settings → System → Supporter access with a supporter key or by connecting Patreon.
+
+### Restored from the 1.4.0-alpha.10 desktop build
+
+- The desktop app source was recovered from the installed alpha.10 build and now lives in the repository with its build setup.
+- Includes the comparison zoom and memory guidance fixes from the main branch.
 ## 1.3.0 - 2026-09-24
 
 ### Experimental photo to 3D

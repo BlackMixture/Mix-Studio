@@ -33,7 +33,7 @@ test('Region navigation exposes an inline regional bounding-box editor without a
 test('region canvas follows resolution aspect changes without rebuilding its boxes', () => {
   const stageCss = styleCss.match(/\.region-stage \{([\s\S]*?)\n\}/)?.[1] || '';
   assert.match(appJs, /function syncRegionStageAspect\(\)/);
-  assert.match(appJs, /function renderDims\(\)[\s\S]*?syncRegionStageAspect\(\);[\s\S]*?renderRegionResolutionPicker\(\);\s*\}/);
+  assert.match(appJs, /function renderDims\(\)[\s\S]*?syncRegionStageAspect\(\);[\s\S]*?renderRegionResolutionPicker\(\);[\s\S]{0,240}?\n\}/);
   assert.match(appJs, /function renderRegionEditor\(\)[\s\S]*?syncRegionStageAspect\(\);/);
   assert.match(appJs, /stage\.style\.aspectRatio = `\$\{arW\} \/ \$\{arH\}`/);
   assert.doesNotMatch(stageCss, /max-height/);
@@ -152,7 +152,7 @@ test('Region mode automatically submits its configured regions', () => {
   assert.doesNotMatch(appJs, /regionsEnabled/);
   assert.match(appJs, /activeRegionsForRequest/);
   assert.match(appJs, /regions:\s*activeRegionsForRequest\(\)/);
-  assert.match(appJs, /enhance: region\.enhance !== false/);
+  assert.match(appJs, /enhance: nativeBackend\(\) \? false : region\.enhance !== false/);
   assert.match(appJs, /enabled: true/);
   assert.match(appJs, /maskImageName/);
 });
@@ -160,7 +160,7 @@ test('Region mode automatically submits its configured regions', () => {
 test('each region has an independent generation-time prompt enhance toggle', () => {
   assert.match(indexHtml, /id="regionEnhanceBtn"[^>]*aria-pressed="true"/);
   assert.match(indexHtml, /id="regionDescInput"[\s\S]*id="regionEnhanceBtn"/);
-  assert.match(appJs, /description: '',\s*enhance: state\.enhance !== false/);
+  assert.match(appJs, /description: '',\s*enhance: nativeBackend\(\) \? false : state\.enhance !== false/);
   assert.match(appJs, /regionEnhanceButton\.classList\.toggle\('on', enhanceRegion\)/);
   assert.match(appJs, /regionEnhanceBtn'\)\.addEventListener\('click'/);
   assert.match(appJs, /region\.enhance = region\.enhance === false/);

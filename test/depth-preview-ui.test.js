@@ -49,5 +49,5 @@ test('depth-guided generations can save a source/depth/result composite', () => 
   assert.match(server, /Source \+ depth \+ generation/);
   assert.match(app, /saveImageComposite\(it, 'depth-map'\)/);
   assert.match(app, /'before-after', 'reference-generation', 'depth-map'/);
-  assert.match(app, /_depth_composite/);
+  assert.match(server, /depth_composite/);
 });

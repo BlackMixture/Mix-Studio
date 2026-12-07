@@ -29,7 +29,7 @@ test('Queue Jobs and Downloads use a subtle animated segmented selector', () => 
 
 test('Queue controls stay fixed while only jobs or downloads own the scrollbar', () => {
   const panel = css.match(/\.sheet\.queue-dialog-sheet\s*>\s*\.sheet-panel\s*\{([\s\S]*?)\n\}/)?.[1] || '';
-  assert.match(panel, /overflow: hidden/);
+  assert.match(panel, /overflow-x: hidden;\s*overflow-y: auto;\s*overscroll-behavior: contain/, 'the desktop build lets the whole queue dialog scroll so the hardware panel stays reachable');
   assert.match(panel, /rgba\(8,10,15,\.91\)/);
   assert.match(css, /#queueJobsPanel:not\(\[hidden\]\),[\s\S]{0,180}display: flex/);
   assert.match(css, /#queueList,[\s\S]{0,180}overflow-y: auto/);

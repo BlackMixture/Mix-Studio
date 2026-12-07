@@ -31,7 +31,7 @@ test('SCAIL hides Camera Motion without removing it from the other video engines
     appJs,
     /\$\('#videoCameraMotionBtn'\)\.hidden = !isVideo \|\| state\.vidEngine === 'scail' \|\| state\.vidEngine === 'h3'/
   );
-  assert.match(appJs, /function cameraMotionAvailableForEngine\(engine = state\.vidEngine\) \{\s*return !\['h3', 'scail'\]\.includes\(engine\);\s*\}/);
+  assert.match(appJs, /function cameraMotionAvailableForEngine\(engine = state\.vidEngine\) \{\s*return !\['h3', 'scail', 'ltx_faceid'\]\.includes\(engine\);\s*\}/);
   assert.match(appJs, /function openCameraMotionPicker\(\) \{\s*if \(!CameraMotion \|\| !cameraMotionAvailableForEngine\(\)\) return;/);
 });
 

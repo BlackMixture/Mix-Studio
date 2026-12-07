@@ -269,9 +269,8 @@ test('create and edit image workflows can queue an optional SeedVR2 finish pass'
   assert.match(app, /#editUpscaleDetails'\)\.addEventListener\('click'/);
   assert.match(app, /if \(enabled\) state\[`\$\{prefix\}UpscaleExpanded`\] = false;/);
   assert.match(app, /createUpscaleEnabled: false/);
-  assert.match(app, /postUpscale: upscaleFinish\.enabled/);
-  assert.match(app, /state\.createUpscaleEnabled = !!it\.postUpscale/);
-  assert.match(app, /state\.editUpscaleEnabled = !!it\.postUpscale/);
+  assert.match(app, /postUpscale: imageFinishRequest\(upscaleFinish\)/);
+  assert.match(app, /state\[`\$\{prefix\}UpscaleEnabled`\] = !!item\.postUpscale && item\.postUpscale\.enabled !== false/);
   assert.match(server, /function normalizePostUpscale\(value\)/);
   assert.match(server, /async function queuePostUpscale\(item, options, profileId\)/);
   assert.match(server, /p\.mode === 'edit' \|\| p\.mode === 't2i' \? normalizePostUpscale/);
