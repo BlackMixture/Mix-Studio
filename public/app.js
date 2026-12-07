@@ -756,6 +756,7 @@ async function api(path, opts) {
   if (!res.ok) {
     if (res.status === 401 && data.code === 'auth') showProfileGate();
     if (res.status === 402 && data.code === 'license_required') void window.MixAppLicense?.open();
+    if (res.status === 403 && data.code === 'supporter_required') void window.MixSupporter?.open();
     const error = new Error(data.error || `${path} failed (${res.status})`);
     error.code = data.code || '';
     error.status = res.status;

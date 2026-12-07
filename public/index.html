@@ -19,6 +19,7 @@
 <link rel="stylesheet" href="/desktop-settings.css" />
 <link rel="stylesheet" href="/native-performance.css" />
 <link rel="stylesheet" href="/app-license.css" />
+<link rel="stylesheet" href="/supporter-access.css" />
 <link rel="stylesheet" href="/splat-workspace.css">
 </head>
 <body>
@@ -3335,6 +3336,11 @@
             <span class="generation-setup-entry-copy"><strong>License</strong><small id="settingsLicenseSummary">Plans and activation</small></span>
             <svg class="generation-setup-entry-arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
           </button>
+          <button class="generation-setup-entry settings-local-action" id="settingsSupporter" type="button" aria-haspopup="dialog" aria-controls="supporterSheet" hidden>
+            <span class="generation-setup-entry-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10Z"/></svg></span>
+            <span class="generation-setup-entry-copy"><strong>Supporter access</strong><small id="settingsSupporterSummary">Supporter extras</small></span>
+            <svg class="generation-setup-entry-arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+          </button>
           <button class="generation-setup-entry settings-local-action" id="nativeModelsBtn" type="button" hidden>
             <span class="generation-setup-entry-icon app-drawer-action-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" d="M3 7h7l2 2h9v11H3V7Zm0 0V4h7l2 3h9v2"/></svg></span>
             <span class="generation-setup-entry-copy"><strong class="app-drawer-label">Models &amp; storage</strong><small>Use files already on your computer</small></span>
@@ -4160,6 +4166,33 @@
     <footer class="app-license-footer"><p class="app-license-note">License covers Mix Studio. Model terms still apply.</p><button id="appLicenseDone" class="action-btn" type="button">Done</button></footer>
   </section>
 </div>
+<div class="sheet centered-dialog-sheet supporter-sheet" id="supporterSheet">
+  <section class="sheet-panel supporter-panel" id="supporterPanel" role="dialog" aria-modal="true" aria-labelledby="supporterTitle" tabindex="-1">
+    <h3 class="sheet-title" id="supporterTitle">Supporter access<button id="supporterClose" type="button" aria-label="Close supporter access">✕</button></h3>
+    <div class="supporter-status"><strong id="supporterState" role="status">Checking…</strong><small id="supporterDetail" hidden></small></div>
+    <p id="supporterMessage" class="supporter-note" hidden></p>
+    <p id="supporterError" class="supporter-error" role="alert" hidden></p>
+    <p id="supporterNotice" class="supporter-notice" role="status" aria-live="polite" hidden></p>
+    <ul id="supporterFeatures" class="supporter-features" aria-label="Supporter extras"></ul>
+    <div id="supporterOwner" hidden>
+      <form id="supporterKeyForm" autocomplete="off" hidden>
+        <label for="supporterKey" class="sr-only">Supporter key</label>
+        <div class="supporter-key-row"><input id="supporterKey" type="password" autocomplete="off" spellcheck="false" maxlength="4200" placeholder="Paste your supporter key" /><button id="supporterRedeem" class="action-btn" type="submit">Unlock</button></div>
+        <p class="supporter-note">Supporter keys are shared in Black Mixture Patreon posts.</p>
+      </form>
+      <div class="supporter-actions">
+        <button id="supporterPatreon" class="action-btn" type="button" hidden>Connect Patreon</button>
+        <button id="supporterSignOut" class="action-btn" type="button" hidden>Remove from this computer</button>
+      </div>
+      <div id="supporterPending" hidden>
+        <p class="supporter-note">Finish connecting in your browser, then come back here.</p>
+        <a id="supporterPatreonLink" class="supporter-link" target="_blank" rel="noopener noreferrer" hidden>Open Patreon again</a>
+        <div class="supporter-actions"><button id="supporterCheck" class="action-btn" type="button">Check connection</button><button id="supporterCancel" class="action-btn" type="button">Cancel</button></div>
+      </div>
+    </div>
+    <footer class="supporter-footer"><a id="supporterJoin" class="supporter-link" target="_blank" rel="noopener noreferrer" hidden>Become a supporter on Patreon</a><button id="supporterDone" class="action-btn" type="button">Done</button></footer>
+  </section>
+</div>
 <div class="toast-zone" id="toastZone"></div>
 
 <script src="/camera-settings.js"></script>
@@ -4189,6 +4222,7 @@
 <script src="/app.js"></script>
 <script src="/desktop-settings.js"></script>
 <script src="/app-license.js"></script>
+<script src="/supporter-access.js"></script>
 <script src="/model-select.js"></script>
 <script src="/splat-workspace.js"></script>
 </body>

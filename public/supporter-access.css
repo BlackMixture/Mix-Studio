@@ -1,0 +1,24 @@
+.supporter-sheet { z-index: 210; }
+.supporter-panel { width: min(560px, calc(100vw - 24px)); max-height: calc(100dvh - 32px); padding: 24px; overflow-y: auto; background: #0b0d13; }
+.supporter-panel .sheet-title { margin-bottom: 18px; }
+.supporter-panel [hidden] { display: none !important; }
+.supporter-panel p { margin: 10px 0; line-height: 1.55; }
+.supporter-status { display: flex; flex-direction: column; gap: 4px; }
+.supporter-status strong { font-size: 16px; }
+.supporter-status small, .supporter-panel .supporter-note { color: var(--muted); font-size: 12px; }
+.supporter-features { list-style: none; margin: 18px 0; padding: 0; display: grid; gap: 8px; }
+.supporter-features li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; align-items: center; padding: 12px 14px; border: 1px solid var(--line-strong); border-radius: 14px; background: #11141b; }
+.supporter-features strong { font-size: 14px; }
+.supporter-features small { grid-column: 1 / -1; color: var(--muted); font-size: 12px; line-height: 1.45; }
+.supporter-badge { padding: 3px 9px; border-radius: 999px; border: 1px solid var(--line-strong); color: var(--muted); font-size: 11px; white-space: nowrap; }
+.supporter-badge.is-unlocked { color: #9be7b4; border-color: #2c5a3c; background: #10221a; }
+.supporter-key-row { display: flex; gap: 8px; margin: 14px 0 6px; }
+.supporter-key-row input { flex: 1; min-width: 0; min-height: 44px; padding: 0 12px; border: 1px solid var(--line-strong); border-radius: 12px; background: #11141b; color: var(--ink); font: inherit; }
+.supporter-key-row input:focus-visible { outline: 2px solid #a9bacd; outline-offset: 1px; }
+.supporter-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0 4px; }
+.supporter-actions .action-btn, .supporter-key-row .action-btn { min-height: 44px; }
+.supporter-link { display: inline-flex; align-items: center; min-height: 44px; color: #cfd9e6; font-size: 13px; text-underline-offset: 3px; }
+.supporter-error { color: #ffb4a8; font-size: 13px; }
+.supporter-notice { color: #9be7b4; font-size: 13px; }
+.supporter-footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); }
+@media (max-width: 520px) { .supporter-panel { padding: 18px; } .supporter-key-row { flex-direction: column; } }
