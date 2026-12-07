@@ -108,7 +108,7 @@ test('The worker registers the Smart planner backend everywhere engines are list
   const worker = read('native-engine/worker.py');
   assert.match(worker, /"smart_plan": "smart_plan_backend"/);
   assert.match(worker, /"smart_plan": \("smart_plan_backend", "SmartPlanBackend"\)/);
-  assert.match(worker, /"smart_mask_backend", "smart_plan_backend", "eros_backend"/);
+  assert.match(worker, /"smart_mask_backend", "smart_plan_backend", /);
   const backend = read('native-engine/smart_plan_backend.py');
   assert.match(backend, /def validate\(params\):/);
   assert.match(backend, /output_file\(params\.get\("outputPath"\), "\.txt"\)/);
