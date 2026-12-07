@@ -109,3 +109,12 @@ test('the camera angle tool rewrites the prompt for Klein in the built-in engine
   const app = read('public/app.js');
   assert.match(app, /ANGLE_EDIT_ENGINES\.has\(state\.editEngine\) && \(!nativeBackend\(\) \|\| state\.editEngine !== 'qwen'\)/);
 });
+test('sequential edits chain on the built-in engine, one step at a time', () => {
+  const server = read('server.js');
+  assert.match(server, /const editSequence = route === '\/api\/generate' && body\.mode === 'edit' \? normalizeEditSequence\(body\.editSequence, body\.editEngine\) : null;/);
+  assert.match(server, /if \(editSequence\) body\.prompt = editSequence\.prompts\[editSequence\.index\];/);
+  assert.match(server, /if \(event === 'jobDone' && context\?\.editSequence && context\.editSequence\.index < context\.editSequence\.prompts\.length - 1\) \{/);
+  assert.match(server, /refImages\[0\] = nativeUiCompat\.galleryInputName\(produced\.id\);/, 'the next step edits the image the last step produced');
+  assert.match(server, /editSequence: \{ id: sequence\.id, prompts: sequence\.prompts, index: sequence\.index \+ 1 \} \}\)/);
+  assert.doesNotMatch(read('public/native-adapter.js'), /state\.editSequential = false;/, 'the sequence toggle is no longer switched off in the built-in engine');
+});

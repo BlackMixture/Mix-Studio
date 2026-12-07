@@ -1220,6 +1220,22 @@ const nativeStudio = nativeEngine ? require('./lib/native-studio').createNativeS
     if (event === 'nativeProgress') {
       const [uiEvent, uiData] = nativeUiCompat.nativeProgressEvent(data); broadcast(uiEvent, uiData);
     }
+    if (event === 'jobDone' && context?.editSequence && context.editSequence.index < context.editSequence.prompts.length - 1) {
+      // Queue the next sequential edit on the image this step produced.
+      const sequence = context.editSequence, produced = completedItems[0];
+      const owner = db.profiles.find((candidate) => candidate.id === context.profileId);
+      if (produced?.id && owner) {
+        const refImages = Array.isArray(sequence.form.refImages) ? sequence.form.refImages.slice() : [];
+        refImages[0] = nativeUiCompat.galleryInputName(produced.id);
+        mcpOwnerApi(owner, '/api/generate', { ...sequence.form, refImages, sourceItemId: produced.id, seed: undefined,
+          editSequence: { id: sequence.id, prompts: sequence.prompts, index: sequence.index + 1 } })
+          .catch((error) => {
+            const message = `Sequential edit stopped after step ${sequence.index + 1}: ${String(error.message || error)}`;
+            console.error('[edit-sequence]', message);
+            broadcast('jobError', { jobId: data.jobId, kind: 'gen', profileId: context.profileId, itemId: produced.id, message });
+          });
+      }
+    }
     if (context?.smartRunId && (event === 'jobDone' || event === 'jobError')) {
       const smartJob = { smartRunId: context.smartRunId, smartStepId: context.smartStepId, profileId: context.profileId };
       if (event === 'jobDone') {
@@ -7939,6 +7955,15 @@ async function handleApiRequest(req, res, url) {
       const source = body.id && visibleNativeGalleryItem(profile.id, isPrivateUnlocked(req), body.id);
       if (body.id && !source) return json(res, 404, { error: 'Image not found in this profile.' });
       if (body.sourceItemId && !visibleNativeGalleryItem(profile.id, isPrivateUnlocked(req), body.sourceItemId)) return json(res, 404, { error: 'Source image not found in this profile.' });
+      // Sequential edits: each step edits the result of the step before it. The built-in engine
+      // queues one step at a time and starts the next when a step completes.
+      const editSequence = route === '/api/generate' && body.mode === 'edit' ? normalizeEditSequence(body.editSequence, body.editEngine) : null;
+      if (body.editSequence !== undefined && !editSequence && Array.isArray(body.editSequence?.prompts) && body.editSequence.prompts.length > 1) {
+        return json(res, 409, { error: 'Sequential edits are not available for this edit model.', code: 'native_unsupported' });
+      }
+      delete body.editSequence;
+      if (editSequence) body.prompt = editSequence.prompts[editSequence.index];
+      const sequenceForm = editSequence ? { ...body } : null;
       const params = nativeUiCompat.legacyRequest(route, body, modelLibrary.snapshot(), source, { externalPromptAi: nativePromptAi.status().configured });
       let queuedId;
       let result;
@@ -7948,6 +7973,7 @@ async function handleApiRequest(req, res, url) {
           nativeUiJobs.set(jobId, { profileId: profile.id, queuedAt: Date.now(), kind: route === '/api/animate' ? 'video' : route === '/api/upscale' ? 'upscale' : 'image',
             label: params.prompt?.slice(0, 100) || 'Image upscale', itemId: source?.id, sourceItemId: body.sourceItemId,
             thumbnail: source?.file ? '/images/' + encodeURIComponent(source.file) : null, folder: body.folder,
+            ...(editSequence ? { editSequence: { ...editSequence, form: sequenceForm } } : {}),
             maskMetadata: body.maskImageName ? {
               editMaskMode: ['brush', 'box', 'smart'].includes(body.editMaskMode) ? body.editMaskMode : 'brush',
               editMaskFeather: clampInt(body.editMaskFeather, 0, 64, 0), editMaskInvert: body.editMaskInvert === true,

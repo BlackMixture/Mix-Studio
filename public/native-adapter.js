@@ -147,7 +147,6 @@
     if (!['depth', 'style'].includes(state.createGuideMode)) state.createGuideMode = 'image';
     if (state.vidEngine === 'ltx_faceid' || !promptAvailable(snapshot, 'autoMotion')) state.vidAutoMotionPrompt = false;
     if (!['krea2', 'qwen'].includes(state.editEngine)) state.editOutpaint = false;
-    state.editSequential = false;
     for (const prefix of ['create', 'edit']) {
       const finish = imageFinishing({ method: state[`${prefix}UpscaleMethod`], scale: state[`${prefix}UpscaleScale`] });
       state[`${prefix}UpscaleMethod`] = finish.method;

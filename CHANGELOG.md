@@ -18,6 +18,7 @@ No pending changes.
 - Flux Klein 9B and 4B editing now run in the built-in engine from the model files you already have.
 - Style guidance in Create now runs in the built-in engine.
 - The camera angle tool works with Klein in the built-in engine.
+- Sequential edits work in the built-in engine. Each step edits the result of the step before it.
 - Camera move chips now work with LTX 2.5, Wan 2.2 and 10Eros in the built-in engine. They used to stop the generation with an error.
 - Fixed ComfyUI compatibility failing to start after setup when Mix Studio is installed in a normal Windows user profile. Its folders were too deep for Windows to load.
 - Fixed setup refusing to start in builds made from a Windows checkout that rewrote line endings.
