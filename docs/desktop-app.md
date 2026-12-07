@@ -10,13 +10,13 @@ On first launch they pick one of three setups. They can change it later in Setti
 
 | Setup | What it includes | What it installs |
 | --- | --- | --- |
-| Mix Studio (built-in engine) | Krea 2, Qwen Image 2.1 and Qwen Edit, MiniMax H3, LTX 2.5, 10Eros, Wan 2.2, SCAIL (Direct), LTX Face ID, SeedVR2 and neural upscaling, RIFE, alpha video, Smart mode | A private Python and PyTorch. No ComfyUI. |
+| Mix Studio (built-in engine) | Krea 2, Qwen Image 2.1 and Qwen Edit, MiniMax H3, LTX 2.5, 10Eros, Wan 2.2, SCAIL (Direct), LTX Face ID, SeedVR2 and neural upscaling, RIFE, alpha video, Smart mode, Krea 2 Edit | A private Python and PyTorch. No ComfyUI. |
 | ComfyUI compatibility | Every Mix Studio workflow, including Director, Klein editing, LTX 2.3, Wan Animate 2 and photo to 3D | A private ComfyUI and the nodes each workflow needs. |
 | Use an existing setup | Every workflow your ComfyUI supports | Nothing. Connects to your ComfyUI folder or server. |
 
 Models are not bundled. People add folders they already have or download from Models & storage.
 
-Not in the built-in engine yet: Klein editing, Krea 2 reference and Remix, LTX 2.3, LTX video edit, Wan Animate 2, Director, photo to 3D, Smart mode voice input and Smart plans from reference images, camera motion guides, 4K output, H3 long context, SCAIL chunked and Infinity modes, image batches and style guidance. The goal is for the built-in engine to cover all of these so the app does not rely on ComfyUI. Until then, ComfyUI compatibility is the fallback.
+Not in the built-in engine yet: Klein editing, Krea 2 Remix, LTX 2.3, LTX video edit, Wan Animate 2, Director, photo to 3D, Smart mode voice input and Smart plans from reference images, camera motion guides, 4K output, H3 long context, SCAIL chunked and Infinity modes, image batches and style guidance. The goal is for the built-in engine to cover all of these so the app does not rely on ComfyUI. Until then, ComfyUI compatibility is the fallback.
 
 ### Smart mode in the built-in engine
 
@@ -29,6 +29,12 @@ Smart mode runs without ComfyUI. Turn it on in Preferences, then use the Smart t
 The built-in planner is a small model. It follows a short brief well, but expect simpler plans than a large model writes, and review the plan before approving it. Voice input and plans from your own reference images are not available in the built-in engine yet. Plans from reference images need Krea 2 reference editing, which is also not built in yet.
 
 The code is in `native-engine/smart_plan_backend.py` (the worker backend), `lib/native-smart-planner.js` (the job) and the Smart routes in `server.js`.
+
+### Krea 2 Edit in the built-in engine
+
+Krea 2 Edit keeps one or two reference images recognisable while the prompt changes the scene. It appears in Edit once the Identity Edit LoRA (`krea2_identity_edit_v1_2.safetensors`) is in a model folder. Mix Studio finds it by name. The output takes the shape of the first reference at about 1.3 megapixels unless the aspect override is on. Masks, Expand, regions and negative prompts stay with plain Krea 2.
+
+The engine uses the nodes from [comfyui-krea2edit](https://github.com/lbouaraba/comfyui-krea2edit) (Apache 2.0), included unmodified as `native-engine/krea2edit_nodes.py`. The notice is in `third-party/krea2edit`.
 
 ## Run from source
 

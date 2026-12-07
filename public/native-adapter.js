@@ -7,6 +7,8 @@
   const supported = new Set(['image.krea2', 'edit.krea2', 'edit.qwen', 'video.h3', 'video.ltx25', 'video.eros', 'video.wan', 'video.scail']);
   function feature(key, snapshot) {
     if (key === 'video.ltxFaceId') return snapshot?.capabilities?.faceIdentity === true;
+    // Krea 2 Edit needs the Identity Edit LoRA in the model library.
+    if (key === 'edit.krea2ref') return snapshot?.library?.files?.some((file) => file.roles?.includes('krea2IdentityLora')) === true;
     if (key === 'image.qwen21' || key === 'edit.qwen21') return snapshot?.capabilities?.qwen21?.[key.startsWith('image.') ? 'textToImage' : 'imageEdit'] === true;
     return /^(image|edit|video)\./.test(String(key)) ? supported.has(key) : true;
   }
@@ -218,6 +220,7 @@
     }
     if (engine === 'qwen21') return 'Qwen Image 2.1';
     if (engine === 'qwen') return 'Qwen Edit';
+    if (engine === 'krea2' && (params.identityEdit || item.editEngine === 'krea2ref')) return 'Krea 2 Edit';
     if (engine === 'krea2') {
       const variant = (params.turbo ?? item.krea2Turbo ?? item.turbo) === false ? 'Raw' : 'Turbo';
       return compact && item.mode === 't2i' ? variant : `Krea 2 ${variant}`;

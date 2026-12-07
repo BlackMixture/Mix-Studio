@@ -1,5 +1,6 @@
 """Direct Krea 2 inference with existing safetensors and no graph executor."""
 import gc
+import math
 from pathlib import Path
 import sys
 
@@ -18,13 +19,82 @@ def zero_conditioning(positive, zeros_like):
     return result
 
 
+def identity_edit_size(source_width, source_height):
+    """Match the reference shape at about 1.3 megapixels, as the ComfyUI workflow does."""
+    scale = math.sqrt(1.3 * 1024 * 1024 / (source_width * source_height))
+    width = max(256, round(source_width * scale / 16) * 16)
+    height = max(256, round(source_height * scale / 16) * 16)
+    while width * height > 2000000:
+        if width >= height:
+            width -= 16
+        else:
+            height -= 16
+    return width, height
+
+
+def validate_identity_edit(params):
+    """Krea 2 Edit: the Identity Edit LoRA keeps one or two references recognisable."""
+    if params.get("identityEdit") is not True:
+        raise NativeError("invalid_params", "identityEdit must be a boolean.")
+    for key in ("mask", "maskPath", "maskExpand", "regions", "regionSettings", "outpaint", "enhance", "imageGuideMode", "depthStrength", "turboLora"):
+        if params.get(key):
+            raise NativeError("unsupported_feature", "Krea 2 Edit cannot be combined with masks, Expand, regions, Depth Guide or Enhance.")
+    if params.get("batch", 1) != 1:
+        raise NativeError("unsupported_feature", "Native Krea 2 currently produces one image per job.")
+    prompt = params.get("prompt")
+    if not isinstance(prompt, str) or not prompt.strip() or len(prompt) > 16000:
+        raise NativeError("invalid_params", "Enter a prompt containing 1 to 16000 characters.")
+    if params.get("negativePrompt"):
+        raise NativeError("unsupported_feature", "Krea 2 Edit does not use a negative prompt.")
+    dimensions = {}
+    if ("width" in params) != ("height" in params):
+        raise NativeError("invalid_params", "Choose both output width and height.")
+    if "width" in params:
+        width = number(params["width"], "width", 256, 2048, True)
+        height = number(params["height"], "height", 256, 2048, True)
+        if width % 16 or height % 16 or width * height > 2097152:
+            raise NativeError("invalid_params", "Krea 2 Edit dimensions must be multiples of 16, up to two megapixels.")
+        dimensions = {"width": width, "height": height}
+    models = params.get("models")
+    if not isinstance(models, dict):
+        raise NativeError("model_missing", "Select Krea 2 diffusion, text encoder, VAE and the Identity Edit LoRA.")
+    files = {key: absolute_file(models.get(key), key, ".safetensors") for key in ("diffusion", "textEncoder", "vae", "identityLora")}
+    loras = params.get("loras", [])
+    if not isinstance(loras, list) or len(loras) > 12:
+        raise NativeError("invalid_params", "Provide up to twelve LoRAs.")
+    adapters = []
+    for item in loras:
+        if not isinstance(item, dict) or set(item) - {"path", "strength", "on"}:
+            raise NativeError("invalid_params", "Each LoRA needs a local path and strength.")
+        if item.get("on", True) is False:
+            continue
+        adapters.append({"path": absolute_file(item.get("path"), "LoRA", ".safetensors"),
+                         "strength": number(item.get("strength", 1), "LoRA strength", -4, 4)})
+    images = params.get("images", [])
+    if not isinstance(images, list) or not 1 <= len(images) <= 2:
+        raise NativeError("invalid_params", "Krea 2 Edit needs one or two reference images.")
+    if params.get("denoise", 1) != 1:
+        raise NativeError("unsupported_feature", "Krea 2 Edit generates from noise with denoise 1.")
+    return {"engine": "krea2", "identityEdit": True, "prompt": prompt.strip(), "negativePrompt": "", **dimensions,
+            "seed": number(params.get("seed", 0), "seed", 0, 2 ** 53 - 1, True),
+            "steps": number(params.get("steps", 10), "steps", 8, 12, True),
+            "cfg": number(params.get("cfg", 1), "cfg", 1, 5), "turbo": True,
+            "refBoost": number(params.get("refBoost", 4), "Reference strength", 0, 20),
+            "models": files, "loras": adapters, "images": [absolute_file(value, "Reference image") for value in images],
+            "enhance": False, "regions": [], "denoise": 1, "outputPath": output_file(params.get("outputPath"))}
+
+
 def validate(params):
     if not isinstance(params, dict):
         raise NativeError("invalid_params", "Generation parameters must be an object.")
     allowed = {"engine", "prompt", "negativePrompt", "width", "height", "seed", "steps", "cfg", "turbo",
-               "loras", "models", "outputPath", "jobId", "images", "mask", "maskPath", "maskExpand", "regions", "regionSettings", "batch", "scheduler", "sampler", "denoise", "turboLora", "outpaint", "enhance", "imageGuideMode", "depthStrength"}
+               "loras", "models", "outputPath", "jobId", "images", "mask", "maskPath", "maskExpand", "regions", "regionSettings", "batch", "scheduler", "sampler", "denoise", "turboLora", "outpaint", "enhance", "imageGuideMode", "depthStrength", "identityEdit", "refBoost"}
     if set(params) - allowed:
         raise NativeError("unsupported_params", "Unsupported Krea 2 parameters: " + ", ".join(sorted(set(params) - allowed)))
+    if params.get("identityEdit"):
+        return validate_identity_edit(params)
+    if "refBoost" in params:
+        raise NativeError("invalid_params", "Reference strength applies to Krea 2 Edit.")
     from regional import validate_regions
     regions, region_settings = validate_regions(params.get("regions"), params.get("regionSettings"))
     if params.get("batch", 1) != 1:
@@ -106,6 +176,8 @@ class Krea2Backend:
             management.soft_empty_cache()
 
     def generate(self, params, cancel, progress):
+        if params.get("identityEdit"):
+            return self._identity_edit(params, cancel, progress)
         source, mask = (None, None) if params.get("imageGuideMode") == "depth" else source_and_mask(params, cancel)
         try:
             return self._generate(params, cancel, progress, source, mask)
@@ -230,3 +302,86 @@ class Krea2Backend:
         if params.get("outpaintGeometry"):
             result["outpaint"] = params["outpaintGeometry"]
         return result
+
+    def _identity_edit(self, params, cancel, progress):
+        bootstrap()
+        import numpy as np
+        import torch
+        import comfy.sd
+        import comfy.sample
+        import comfy.model_management
+        import comfy.utils
+        from PIL import Image
+        from image_edit import read_rgb
+        from krea2edit_nodes import Krea2EditGroundedEncode, Krea2EditModelPatch
+        check_cancel(cancel)
+        if not torch.cuda.is_available():
+            raise NativeError("cuda_unavailable", "This native Krea 2 release requires an NVIDIA CUDA GPU.")
+        files, steps = params["models"], params["steps"]
+        key = tuple(files[k] for k in ("diffusion", "textEncoder", "vae"))
+        if key != self.key:
+            self.reset()
+            progress("loading-diffusion", 0, steps)
+            model = comfy.sd.load_diffusion_model(files["diffusion"])
+            check_cancel(cancel)
+            progress("loading-text-encoder", 0, steps)
+            clip = comfy.sd.load_clip([files["textEncoder"]], clip_type=comfy.sd.CLIPType.KREA2)
+            check_cancel(cancel)
+            vae = comfy.sd.VAE(sd=comfy.utils.load_torch_file(files["vae"], safe_load=True))
+            self.loaded = model, clip, vae
+            self.key = key
+        model, clip, vae = self.loaded
+        progress("loading-lora", 0, steps)
+        model, _ = apply_lora(model, None, files["identityLora"], 1.0, 0, comfy.utils.load_torch_file, comfy.sd.load_lora_for_models)
+        for adapter in params["loras"]:
+            check_cancel(cancel)
+            if adapter["strength"]:
+                model, _ = apply_lora(model, None, adapter["path"], adapter["strength"], 0,
+                                      comfy.utils.load_torch_file, comfy.sd.load_lora_for_models)
+        sources, first_size = [], None
+        for filename in params["images"]:
+            check_cancel(cancel)
+            image = read_rgb(filename)
+            try:
+                first_size = first_size or image.size
+                if max(image.size) > 2048:  # the patch resamples to the target grid; bound the encode cost
+                    image.thumbnail((2048, 2048), Image.Resampling.LANCZOS)
+                sources.append(torch.from_numpy(np.array(image).astype(np.float32) / 255.0).unsqueeze(0))
+            finally:
+                image.close()
+        width, height = (params["width"], params["height"]) if "width" in params else identity_edit_size(*first_size)
+        second = sources[1] if len(sources) > 1 else None
+        with torch.no_grad():
+            progress("encoding-prompt", 0, steps)
+            encoder = Krea2EditGroundedEncode()
+            positive = encoder.encode(clip, params["prompt"], image=sources[0], image_b=second, grounding_px=768)[0]
+            negative = encoder.encode(clip, "", image=sources[0], image_b=second, grounding_px=768)[0]
+            check_cancel(cancel)
+            latent = comfy.sample.fix_empty_latent_channels(model, torch.zeros((1, 16, height // 8, width // 8), device="cpu"))
+            # With the VAE and source images supplied the patch encodes the references itself, fitted to
+            # the target grid. These placeholders only satisfy its latent inputs.
+            placeholder = {"samples": torch.zeros_like(latent)}
+            patched = Krea2EditModelPatch().patch(model, placeholder, source_latent_b=placeholder if second is not None else None,
+                                                  ref_boost=params["refBoost"], ref_boost_a=1.0, vae=vae,
+                                                  source_image=sources[0], source_image_b=second, fit_mode="fit")[0]
+            noise = comfy.sample.prepare_noise(latent, params["seed"])
+
+            def callback(step, _x0, _x, total):
+                check_cancel(cancel)
+                progress("generating", step + 1, total)
+
+            progress("generating", 0, steps)
+            samples = comfy.sample.sample(patched, noise, steps, params["cfg"], "euler", "simple", positive, negative, latent,
+                                          denoise=1, callback=callback, disable_pbar=True, seed=params["seed"])
+            check_cancel(cancel)
+            progress("decoding", steps, steps)
+            with vae_output_context(vae):
+                decoded = vae.decode(samples)
+            pixels = decoded.reshape(-1, *decoded.shape[-3:])[0].detach().cpu().numpy()
+        image = Image.fromarray(np.clip(pixels * 255.0, 0, 255).astype(np.uint8))
+        metadata = {"backend": "native", "engine": "krea2", "identityEdit": True, "prompt": params["prompt"], "seed": params["seed"],
+                    "steps": steps, "cfg": params["cfg"], "sampler": "euler", "scheduler": "simple",
+                    "model": Path(files["diffusion"]).name, "identityLora": Path(files["identityLora"]).name,
+                    "refBoost": params["refBoost"], "references": len(sources),
+                    "loras": [{"name": Path(l["path"]).name, "strength": l["strength"]} for l in params["loras"]]}
+        return save_png(image, params["outputPath"], metadata, cancel)
