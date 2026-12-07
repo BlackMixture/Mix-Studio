@@ -716,6 +716,17 @@
       "sha256": "d64f3a68e1cc4f9f4e29b6e0da38a0204fe9a49f2d4053f0ec1fa1ca02f9c4b5",
       "url": "https://huggingface.co/Comfy-Org/flux2-dev/resolve/9630c1b4b6e690497ae0c19bb6b1b35d4ebedcb7/split_files/vae/flux2-vae.safetensors",
       "source": "https://huggingface.co/Comfy-Org/flux2-dev/blob/9630c1b4b6e690497ae0c19bb6b1b35d4ebedcb7/split_files/vae/flux2-vae.safetensors"
+    },
+    {
+      "role": "upscaleModel",
+      "name": "RealESRGAN_x4plus.safetensors",
+      "repo": "Comfy-Org/Real-ESRGAN_repackaged",
+      "revision": "5fd49b7b278836f48af63ecd314d0f98ab336105",
+      "file": "RealESRGAN_x4plus.safetensors",
+      "bytes": 66857836,
+      "sha256": "37f9a931c215f040aa6d50f711f2cb115f713c46df1d0d6469a8bd7bfe9a60bb",
+      "url": "https://huggingface.co/Comfy-Org/Real-ESRGAN_repackaged/resolve/5fd49b7b278836f48af63ecd314d0f98ab336105/RealESRGAN_x4plus.safetensors",
+      "source": "https://huggingface.co/Comfy-Org/Real-ESRGAN_repackaged/blob/5fd49b7b278836f48af63ecd314d0f98ab336105/RealESRGAN_x4plus.safetensors"
     }
   ]
 }
