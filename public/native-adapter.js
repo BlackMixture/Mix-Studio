@@ -8,6 +8,10 @@
   function feature(key, snapshot) {
     if (key === 'video.ltxFaceId') return snapshot?.capabilities?.faceIdentity === true;
     // Krea 2 Edit needs the Identity Edit LoRA in the model library.
+    if (key === 'edit.klein9' || key === 'edit.klein4') {
+      const has = (role, pattern) => snapshot?.library?.files?.some((file) => file.roles?.includes(role) && pattern.test(file.name)) === true;
+      return has('kleinDiffusion', key === 'edit.klein9' ? /9b/i : /4b/i) && has('kleinTextEncoder', key === 'edit.klein9' ? /8b/i : /4b/i) && has('kleinVae', /./);
+    }
     if (key === 'edit.krea2ref') return snapshot?.library?.files?.some((file) => file.roles?.includes('krea2IdentityLora')) === true;
     if (key === 'image.qwen21' || key === 'edit.qwen21') return snapshot?.capabilities?.qwen21?.[key.startsWith('image.') ? 'textToImage' : 'imageEdit'] === true;
     return /^(image|edit|video)\./.test(String(key)) ? supported.has(key) : true;
@@ -218,6 +222,7 @@
       const method = params.method || item.upscaleMethod || String(item.upscaleEngine || '').replace(/^native-/, '');
       return { seedvr2: 'SeedVR2', neural: 'Neural Upscale', lanczos: 'Lanczos' }[method] || 'Image Upscale';
     }
+    if (engine === 'klein') return (params.variant || item.editEngine) === 'klein4' ? 'Flux Klein 4B' : 'Flux Klein 9B';
     if (engine === 'qwen21') return 'Qwen Image 2.1';
     if (engine === 'qwen') return 'Qwen Edit';
     if (engine === 'krea2' && (params.identityEdit || item.editEngine === 'krea2ref')) return 'Krea 2 Edit';

@@ -10,13 +10,13 @@ On first launch they pick one of three setups. They can change it later in Setti
 
 | Setup | What it includes | What it installs |
 | --- | --- | --- |
-| Mix Studio (built-in engine) | Krea 2, Qwen Image 2.1 and Qwen Edit, MiniMax H3, LTX 2.5, 10Eros, Wan 2.2, SCAIL (Direct), LTX Face ID, SeedVR2 and neural upscaling, RIFE, alpha video, Smart mode, Krea 2 Edit and Remix | A private Python and PyTorch. No ComfyUI. |
-| ComfyUI compatibility | Every Mix Studio workflow, including Director, Klein editing, LTX 2.3, Wan Animate 2 and photo to 3D | A private ComfyUI and the nodes each workflow needs. |
+| Mix Studio (built-in engine) | Krea 2, Qwen Image 2.1 and Qwen Edit, MiniMax H3, LTX 2.5, 10Eros, Wan 2.2, SCAIL (Direct), LTX Face ID, SeedVR2 and neural upscaling, RIFE, alpha video, Smart mode, Krea 2 Edit and Remix, Flux Klein 9B and 4B editing | A private Python and PyTorch. No ComfyUI. |
+| ComfyUI compatibility | Every Mix Studio workflow, including Director, LTX 2.3, Wan Animate 2 and photo to 3D | A private ComfyUI and the nodes each workflow needs. |
 | Use an existing setup | Every workflow your ComfyUI supports | Nothing. Connects to your ComfyUI folder or server. |
 
 Models are not bundled. People add folders they already have or download from Models & storage.
 
-Not in the built-in engine yet: Klein editing, LTX 2.3, LTX video edit, Wan Animate 2, Director, photo to 3D, camera motion guides, 4K output, H3 long context, SCAIL chunked and Infinity modes, image batches and style guidance. The goal is for the built-in engine to cover all of these so the app does not rely on ComfyUI. Until then, ComfyUI compatibility is the fallback.
+Not in the built-in engine yet: Klein masks and Expand, LTX 2.3, LTX video edit, Wan Animate 2, Director, photo to 3D, camera motion guides, 4K output, H3 long context, SCAIL chunked and Infinity modes, image batches and style guidance. The goal is for the built-in engine to cover all of these so the app does not rely on ComfyUI. Until then, ComfyUI compatibility is the fallback.
 
 ### Smart mode in the built-in engine
 
@@ -37,6 +37,10 @@ Krea 2 Edit keeps one or two reference images recognisable while the prompt chan
 The engine uses the nodes from [comfyui-krea2edit](https://github.com/lbouaraba/comfyui-krea2edit) (Apache 2.0), included unmodified as `native-engine/krea2edit_nodes.py`. The notice is in `third-party/krea2edit`.
 
 Krea 2 Remix is built in too. Up to four reference images steer a fresh image, with no extra model to download. It uses the conditioning code from [ComfyUI-Conditioning-Rebalance](https://github.com/nova452/ComfyUI-Conditioning-Rebalance) (Apache 2.0), included unmodified in `native-engine/krea2_rebalance`, with its notice in `third-party/conditioning-rebalance`.
+
+### Flux Klein editing in the built-in engine
+
+Klein 9B and 4B edit one to three reference images in four steps. Each appears in Edit when its three files are in a model folder: the Klein model (`flux-2-klein-9b-fp8.safetensors` or `flux-2-klein-4b.safetensors`), the matching Qwen3 encoder (`qwen_3_8b` for 9B, `qwen_3_4b` for 4B) and `flux2-vae.safetensors`. Masks, Expand and the Preserve composite are not built in for Klein yet. Use Krea 2 or Qwen Edit for those.
 
 ## Run from source
 

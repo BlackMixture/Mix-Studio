@@ -22720,8 +22720,8 @@ $('#generateBtn').addEventListener('click', async () => {
     imageEngine: mode === 't2i' && state.createMode === 'image' ? state.imageEngine : 'krea2',
     editEngine: mode === 'edit' ? state.editEngine : undefined,
     qwenQuality: mode === 'edit' && state.editEngine === 'qwen' ? state.qwenQuality : undefined,
-    krea2RefBoost: mode === 'edit' && !nativeBackend()
-      && (state.editEngine === 'krea2ref' || (state.editEngine === 'krea2' && outpaintActive))
+    krea2RefBoost: mode === 'edit'
+      && (state.editEngine === 'krea2ref' || (!nativeBackend() && state.editEngine === 'krea2' && outpaintActive))
       ? state.krea2RefBoost : undefined,
     krea2Turbo: !krea2Raw,
     krea2RawTurboLora: krea2Raw ? state.krea2RawTurboLora : undefined,

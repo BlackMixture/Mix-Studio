@@ -7,6 +7,7 @@
   const roles = {
     krea2Diffusion: 'Krea 2 Turbo', krea2RawDiffusion: 'Krea 2 Raw', krea2TextEncoder: 'Text encoder', krea2Vae: 'VAE', krea2TurboLora: 'Turbo LoRA',
     krea2DepthModel: 'DA3 Large depth model', krea2DepthLora: 'Depth Control LoRA', krea2IdentityLora: 'Identity Edit LoRA · Krea 2 Edit',
+    kleinDiffusion: 'FLUX.2 Klein model', kleinTextEncoder: 'Qwen3 text encoder · Klein', kleinVae: 'FLUX.2 VAE',
     h3Diffusion: 'First / last frame', h3ReferenceDiffusion: 'Reference model', h3TextEncoder: 'Text encoder', h3VideoVae: 'Video VAE', h3AudioVae: 'Audio VAE', h3TurboLora: 'Frames Turbo LoRA', h3ReferenceTurboLora: 'Reference Turbo LoRA',
     qwen21Diffusion: 'Qwen Image 2.1 transformer', qwen21TextEncoder: 'Qwen Image 2.1 text encoder', qwen21Vae: 'Qwen Image 2.1 VAE',
     qwenDiffusion: 'Qwen Image Edit 2511', qwenTextEncoder: 'Text encoder', qwenVae: 'VAE', qwenLightningLora: 'Lightning LoRA · Fast mode',

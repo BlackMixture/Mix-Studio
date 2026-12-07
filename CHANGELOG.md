@@ -15,6 +15,7 @@ No pending changes.
 - This preview is unsigned, so Windows shows a warning during install and in-app desktop updates stay off. Install newer previews manually.
 - Smart mode now runs in the built-in engine. The Krea 2 text encoder writes the production plan on your GPU, Krea 2 makes the reference sheets and MiniMax H3 renders each clip, with no ComfyUI and no cloud provider. Turn it on in Preferences. Your own reference images work too once the Identity Edit LoRA is in a model folder.
 - Krea 2 Edit now runs in the built-in engine. Add the Identity Edit LoRA to a model folder and it appears in Edit, with one or two reference images. Krea 2 Remix is built in as well and needs no extra model.
+- Flux Klein 9B and 4B editing now run in the built-in engine from the model files you already have.
 - Fixed ComfyUI compatibility failing to start after setup when Mix Studio is installed in a normal Windows user profile. Its folders were too deep for Windows to load.
 - Fixed setup refusing to start in builds made from a Windows checkout that rewrote line endings.
 - Settings and the setup screen now say what the built-in engine includes and what it does not cover yet.
