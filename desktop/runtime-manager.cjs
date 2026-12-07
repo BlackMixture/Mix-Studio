@@ -413,10 +413,19 @@ function createRuntimeManager(options = {}) {
       if (!Number.isFinite(free) || free < manifest.minimumFreeBytes) {
         throw new Error(`Generation setup needs at least ${Math.ceil(manifest.minimumFreeBytes / 1024 ** 3)} GB of free storage, plus space for your models.`);
       }
+      if (platform === 'win32' && runtimePathHeadroom(root, path) < 0) {
+        throw Object.assign(new Error('This storage folder is too deep for ComfyUI on Windows. Choose a shorter location, such as a folder at the top of a drive, then set up again.'),
+          { code: 'runtime_path_too_long' });
+      }
       signal.throwIfAborted();
       const nonce = crypto.randomUUID();
-      const stage = path.join(root, 'staging', nonce);
-      const destination = path.join(root, 'versions', manifest.id + '-' + nonce);
+      // Keep these folder names short. ComfyUI's bundled Python has files 190
+      // characters deep, and Windows refuses to load a DLL past 260 characters
+      // in total. A long name here ("<manifest id>-<uuid>", 74 characters) made
+      // ComfyUI fail to start when installed under a normal user profile.
+      const short = runtimeFolderName(nonce);
+      const stage = path.join(root, 'staging', short);
+      const destination = path.join(root, 'versions', short);
       const cache = path.join(root, 'downloads');
       let moved = false, committed = false;
       try {
@@ -534,5 +543,18 @@ function createRuntimeManager(options = {}) {
   };
 }
 
-module.exports = { createRuntimeManager, validateManifest, validateArchiveListing, validateExtractedTree,
+// The longest Python source path inside the ComfyUI portable package, relative
+// to the version folder, measured on v0.42.1 (a transformers module under
+// python_embeded). Its compiled .pyc is 25 characters longer, and Python simply
+// skips a .pyc it cannot reach, so the source path is the one that must fit.
+const LONGEST_RUNTIME_PATH = 165;
+const WINDOWS_MAX_PATH = 259;
+function runtimeFolderName(nonce) { return 'v-' + String(nonce).replace(/-/g, '').slice(0, 8); }
+// How many characters of headroom a runtime root leaves before Windows path
+// limits are hit. Negative means some files cannot be loaded from this location.
+function runtimePathHeadroom(root, pathApi = path) {
+  return WINDOWS_MAX_PATH - (pathApi.join(root, 'versions', runtimeFolderName('0'.repeat(32))).length + 1 + LONGEST_RUNTIME_PATH);
+}
+
+module.exports = { runtimeFolderName, runtimePathHeadroom, LONGEST_RUNTIME_PATH, createRuntimeManager, validateManifest, validateArchiveListing, validateExtractedTree,
   extractArchive, downloadAsset, detectHardware, normalizeUrl, MODEL_FOLDERS, validateRuntime };

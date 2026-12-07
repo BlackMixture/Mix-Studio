@@ -110,3 +110,20 @@ test('people on the built-in engine are told where the other workflows are', () 
   assert.match(launcher, /value="managed">[\s\S]{0,260}Every Mix Studio workflow, including Director, Smart mode, Klein editing and photo to 3D/);
   assert.match(launcher, /value="native" checked>[\s\S]{0,260}Nothing else to install/);
 });
+test('the ComfyUI setup keeps its folders short enough for Windows path limits', () => {
+  const { runtimeFolderName, runtimePathHeadroom, LONGEST_RUNTIME_PATH } = require('../desktop/runtime-manager.cjs');
+  const win = path.win32;
+  assert.equal(runtimeFolderName('7cd4e493-4398-42b1-a845-d2657bdec1f6'), 'v-7cd4e493');
+  // A default install lives under %APPDATA%\mix-studio\runtime. With the old
+  // "<manifest id>-<uuid>" folder name ComfyUI's Python could not load its own
+  // modules there and exited during startup.
+  const typical = 'C:\\Users\\natha\\AppData\\Roaming\\mix-studio\\runtime';
+  assert.ok(runtimePathHeadroom(typical, win) >= 20, 'a normal profile has room to spare');
+  assert.ok(runtimePathHeadroom('C:\\Users\\christopher.johnson-smith\\AppData\\Roaming\\mix-studio\\runtime', win) >= 0, 'long user names still fit');
+  assert.ok(runtimePathHeadroom('D:\\' + 'deep\\'.repeat(16) + 'runtime', win) < 0, 'a very deep folder is refused up front');
+  const oldName = 'comfyui-v0.42.1-cu130-mingit-2.56.0.2-7cd4e493-4398-42b1-a845-d2657bdec1f6';
+  assert.ok(win.join(typical, 'versions', oldName).length + 1 + LONGEST_RUNTIME_PATH + 25 > 259, 'the old name overflowed, which is the bug this guards against');
+  const source = fs.readFileSync(path.join(__dirname, '..', 'desktop', 'runtime-manager.cjs'), 'utf8');
+  assert.match(source, /const destination = path\.join\(root, 'versions', short\)/);
+  assert.match(source, /code: 'runtime_path_too_long'/);
+});

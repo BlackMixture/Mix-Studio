@@ -50,6 +50,10 @@ The Desktop build workflow in GitHub Actions builds the same installer and attac
 
 The built-in engine checks `native-engine/requirements.txt` against a digest in its lock file. `.gitattributes` keeps those files LF on every computer. If setup ever says "The required components do not match this application", the build was made from files with rewritten line endings. `test/desktop-packaging.test.js` catches this.
 
+### Windows path length
+
+ComfyUI's bundled Python has files about 190 characters deep, and Windows will not load a library past 260 characters in total. The setup therefore installs into short folders (`runtime\versions\v-xxxxxxxx`) and refuses a storage location that is too deep before downloading anything. Keep new folder names in `desktop/runtime-manager.cjs` short. The built-in engine has about 20 characters of headroom under a default profile.
+
 ## Layout
 
 | Path | Role |

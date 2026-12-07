@@ -13,6 +13,9 @@ No pending changes.
 - Add models from any folder or drive in Models & storage. Files stay where they are.
 - Open Studio on your phone by scanning the QR code in the desktop app.
 - This preview is unsigned, so Windows shows a warning during install and in-app desktop updates stay off. Install newer previews manually.
+- Fixed ComfyUI compatibility failing to start after setup when Mix Studio is installed in a normal Windows user profile. Its folders were too deep for Windows to load.
+- Fixed setup refusing to start in builds made from a Windows checkout that rewrote line endings.
+- Settings and the setup screen now say what each generation setup includes.
 
 ### Supporter access
 

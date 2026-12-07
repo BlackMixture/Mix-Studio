@@ -285,7 +285,7 @@ test('Secondary video controls remain behind an animated accessible disclosure',
   assert.match(app, /function setVideoOptionsExpanded\(open\)/);
 });
 
-test('Duration is the first video control and Motion Freedom is a separate setting', { todo: 'The recovered desktop build replaced press-and-hold fine duration with drag-up precision; these source checks still describe the 1.3.0 interaction and need rewriting.' }, () => {
+test('Duration is the first video control and Motion Freedom is a separate setting', () => {
   assert.doesNotMatch(html, /id="vidTiming(?:Header|Body|Panel)"/);
   assert.ok(html.indexOf('id="vidDurationField"') < html.indexOf('id="vidSigmaRow"'));
   assert.ok(html.indexOf('id="vidFreeField"') > html.indexOf('id="vidScailAdvancedRow"'));
@@ -335,9 +335,12 @@ test('Duration is the first video control and Motion Freedom is a separate setti
   assert.match(app, /input\.setAttribute\('aria-valuetext', `\$\{displayValue\} second/);
   assert.match(app, /function syncManualVideoDuration\(\)/);
   assert.match(app, /function enterFineVideoDuration\(\)/);
-  assert.match(app, /function scheduleVideoDurationFineHold\(event\)[\s\S]*setTimeout\(enterFineVideoDuration, 420\)/);
-  assert.match(app, /distance > 8\)[\s\S]*scheduleVideoDurationFineHold\(event\)/);
-  assert.match(app, /const fineMin = Number\(\(value - anchor \* windowSize\)\.toFixed\(4\)\)/);
+  // The desktop build replaced press-and-hold with dragging up off the track for 0.1 s precision.
+  assert.match(app, /const lift = drag\.startY - event\.clientY;/);
+  assert.match(app, /if \(!drag\.fine && lift >= 36\) \{\s*enterFineVideoDuration\(\);/);
+  assert.match(app, /else if \(drag\.fine && lift <= 16\) \{\s*exitFineVideoDuration\(\{ immediate: true \}\);/);
+  assert.doesNotMatch(app, /scheduleVideoDurationFineHold/);
+  assert.match(app, /const fineMin = Number\(Math\.max\(fullMin, Math\.min\(fullMax - windowSize, value - anchor \* windowSize\)\)\.toFixed\(1\)\)/);
   assert.match(app, /input\.step = 'any'/);
   assert.match(app, /function animateVideoDurationSnap\(\)[\s\S]*Math\.round\(Number\(input\.value\)/);
   assert.match(app, /slider\.classList\.add\('snapping'\)/);

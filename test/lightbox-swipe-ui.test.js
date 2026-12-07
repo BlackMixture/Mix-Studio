@@ -73,7 +73,7 @@ test('focused gallery arrow keys traverse every visible generation without closi
   assert.equal(resolveMedia({}, undefined), 'image');
 });
 
-test('focused gallery images wheel zoom, click back to Create, and reset across navigation', { todo: 'The recovered desktop build reworked lightbox touch handling; these source checks still describe the 1.3.0 code and need rewriting against the new handlers.' }, () => {
+test('focused gallery images wheel zoom, click back to Create, and reset across navigation', () => {
   assert.match(html, /id="lbImg"[^>]*role="button"[^>]*tabindex="0"[^>]*aria-label="Return to Create view\. Image zoom 100 percent"[^>]*aria-keyshortcuts="Enter Space \+ - 0 Shift\+ArrowLeft Shift\+ArrowRight Shift\+ArrowUp Shift\+ArrowDown"[^>]*title="Scroll or pinch to zoom · drag or two-finger scroll to pan · click to return to Create"[^>]*draggable="false"/);
   assert.doesNotMatch(html, /id="lbImg"[^>]*aria-pressed/);
   assert.match(app, /const lightboxZoomState = \{ active: false, scale: 1, x: 50, y: 50, panX: 0, panY: 0 \}/);
@@ -97,7 +97,7 @@ test('focused gallery images wheel zoom, click back to Create, and reset across 
   assert.match(app, /tap\.timer = setTimeout\([\s\S]*closeLightbox\(\);[\s\S]*310\)/);
   assert.match(app, /if \(lightboxTap\?\.timer\) clearTimeout\(lightboxTap\.timer\)/);
   assert.ok((app.match(/clearLightboxTap\(\);\r?\n  resetLightboxZoom\(\);/g) || []).length >= 2);
-  assert.match(app, /if \(lightboxZoomState\.active && e\.target === \$\('#lbImg'\)\) return/);
+  assert.match(app, /wrap\.addEventListener\('touchstart', \(e\) => \{[\s\S]{0,160}if \(lightboxZoomState\.active\) return;/, 'a zoomed image pans instead of swiping to the next item');
   assert.match(app, /\$\('#lbImg'\)\.addEventListener\('keydown',[\s\S]*\['Enter', ' '\]\.includes\(event\.key\)[\s\S]*closeLightbox\(\)[\s\S]*\['\+', '=', '-', '_', '0'\]\.includes\(event\.key\)[\s\S]*adjustLightboxZoom/);
   assert.match(css, /#lbImg \{[\s\S]*cursor: pointer;[\s\S]*transform-origin: var\(--lightbox-zoom-x, 50%\) var\(--lightbox-zoom-y, 50%\)/);
   assert.match(css, /#lbImg\.lightbox-zoomed \{[\s\S]*cursor: grab;[\s\S]*translate3d\(var\(--lightbox-pan-x, 0px\), var\(--lightbox-pan-y, 0px\), 0\) scale\(var\(--lightbox-zoom-scale, 1\)\)/);
