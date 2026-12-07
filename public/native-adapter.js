@@ -148,11 +148,13 @@
       && !(state.createMode === 'smart' && typeof smartModeEnabled === 'function' && smartModeEnabled())) state.createMode = 'image';
     for (const region of state.regions || []) region.enhance = false;
     if (!enhanceAvailable(state, snapshot)) state.enhance = false;
-    // With only the built-in encoder, Enhance adds about a minute to a video or edit, so it starts off
-    // each time one of those screens is opened and stays a choice.
+    // With only the built-in encoder, Enhance adds about a minute wherever the prompt is rewritten before
+    // the job (video, edits, Qwen Image 2.1 and Krea 2 image guides), so it starts off there and stays a choice.
     const builtInOnly = snapshot?.promptAi?.builtIn === true && snapshot.promptAi.configured !== true;
-    if (builtInOnly && ['edit', 'video'].includes(state.view)) {
-      if (state.builtInEnhanceView !== state.view) { state.enhance = false; state.builtInEnhanceView = state.view; }
+    const slowEnhance = !builtInOnly ? '' : ['edit', 'video'].includes(state.view) ? state.view
+      : state.view === 'create' && state.createMode === 'image' && (state.imageEngine === 'qwen21' || (state.createGuideActive && state.createRef)) ? 'create' : '';
+    if (slowEnhance) {
+      if (state.builtInEnhanceView !== slowEnhance) { state.enhance = false; state.builtInEnhanceView = slowEnhance; }
     } else state.builtInEnhanceView = '';
     if (!['depth', 'style'].includes(state.createGuideMode)) state.createGuideMode = 'image';
     if (state.vidEngine === 'ltx_faceid' || !promptAvailable(snapshot, 'autoMotion')) state.vidAutoMotionPrompt = false;
