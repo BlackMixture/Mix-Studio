@@ -11,6 +11,7 @@ import sys
 
 from lora_guard import apply_lora
 from inference_core import vae_output_context, NativeError, absolute_file, bootstrap, check_cancel, number, output_file, save_png
+from image_edit import composite_masked, load_mask, localized_prompt, mask_options
 
 STEPS = 4
 
@@ -47,7 +48,7 @@ def megapixel_size(source_width, source_height):
 
 def validate(params):
     allowed = {"engine", "variant", "prompt", "negativePrompt", "width", "height", "seed", "steps", "cfg", "loras", "models",
-               "outputPath", "jobId", "images", "enhance", "denoise"}
+               "outputPath", "jobId", "images", "enhance", "denoise", "mask", "maskPath", "maskExpand"}
     if not isinstance(params, dict) or params.get("engine") != "klein" or set(params) - allowed:
         raise NativeError("invalid_params", "Klein editing accepts a prompt, reference images and its three models.")
     if params.get("variant", "klein9") not in ("klein9", "klein4"):
@@ -57,8 +58,10 @@ def validate(params):
         raise NativeError("invalid_params", "Enter a prompt containing 1 to 16000 characters.")
     if params.get("negativePrompt") or params.get("enhance"):
         raise NativeError("unsupported_feature", "Klein editing uses your prompt as written, without a negative prompt or Enhance.")
-    if params.get("steps", STEPS) != STEPS or params.get("cfg", 1) != 1 or params.get("denoise", 1) != 1:
+    if params.get("steps", STEPS) != STEPS or params.get("cfg", 1) != 1:
         raise NativeError("unsupported_feature", "Klein editing uses four steps without CFG.")
+    if not params.get("maskPath") and params.get("denoise", 1) != 1:
+        raise NativeError("unsupported_feature", "Klein edit strength is available when using a mask.")
     dimensions = {}
     if ("width" in params) != ("height" in params):
         raise NativeError("invalid_params", "Choose both output width and height.")
@@ -86,7 +89,10 @@ def validate(params):
     images = params.get("images", [])
     if not isinstance(images, list) or not 1 <= len(images) <= 3:
         raise NativeError("invalid_params", "Klein editing needs one to three reference images.")
-    return {"engine": "klein", "variant": params.get("variant", "klein9"), "prompt": prompt.strip(), **dimensions,
+    mask = mask_options(params, images, minimum_denoise=0.25)
+    if mask:
+        dimensions = {}  # a masked edit keeps the shape of its source
+    return {"engine": "klein", "variant": params.get("variant", "klein9"), "prompt": prompt.strip(), **dimensions, **mask,
             "seed": number(params.get("seed", 0), "seed", 0, 2 ** 53 - 1, True), "steps": STEPS, "cfg": 1,
             "models": files, "loras": adapters, "images": [absolute_file(value, "Reference image") for value in images],
             "outputPath": output_file(params.get("outputPath"))}
@@ -144,11 +150,13 @@ class KleinBackend:
                                       comfy.utils.load_torch_file, comfy.sd.load_lora_for_models)
         with torch.no_grad():
             progress("encoding-prompt", 0, steps)
-            positive = clip.encode_from_tokens_scheduled(clip.tokenize(params["prompt"]), show_pbar=False)
+            masked = bool(params.get("maskPath"))
+            prompt = localized_prompt(params["prompt"]) if masked else params["prompt"]
+            positive = clip.encode_from_tokens_scheduled(clip.tokenize(prompt), show_pbar=False)
             negative = zero_conditioning(positive, torch.zeros_like)
             check_cancel(cancel)
             progress("encoding-image", 0, steps)
-            first_size = None
+            first_size, source, source_latent = None, None, None
             for filename in params["images"]:
                 check_cancel(cancel)
                 image = read_rgb(filename)
@@ -158,18 +166,32 @@ class KleinBackend:
                     resized = image.resize(size, Image.Resampling.LANCZOS)
                     try:
                         pixels = torch.from_numpy(np.array(resized).astype(np.float32) / 255.0).unsqueeze(0)
+                        if masked and source is None:
+                            source = resized.copy()
                     finally:
                         resized.close()
                 finally:
                     image.close()
                 latent = vae.encode(pixels)
+                if source_latent is None:
+                    source_latent = latent
                 positive = node_helpers.conditioning_set_values(positive, {"reference_latents": [latent]}, append=True)
                 negative = node_helpers.conditioning_set_values(negative, {"reference_latents": [latent]}, append=True)
             width, height = (params["width"], params["height"]) if "width" in params else first_size
             empty = torch.zeros((1, 128, height // 16, width // 16), device=comfy.model_management.intermediate_device())
             empty = comfy.sample.fix_empty_latent_channels(model, empty)
+            noise_mask, edit_mask = None, None
+            if masked:
+                # Start from the source and repaint only the masked area, at the chosen strength.
+                width, height = first_size
+                edit_mask = load_mask(params["maskPath"], source.size, params["maskExpand"], cancel)
+                noise_mask = torch.from_numpy(np.array(edit_mask).astype(np.float32) / 255.0).unsqueeze(0)
+                empty = source_latent
             noise = comfy.sample.prepare_noise(empty, params["seed"])
             sigmas = flux2_sigmas(steps, width, height)
+            if masked and params["denoise"] < 1:
+                total = max(steps + 1, round(steps / params["denoise"]))
+                sigmas = flux2_sigmas(total, width, height)[-(steps + 1):]
 
             def callback(step, _x0, _x, total):
                 check_cancel(cancel)
@@ -177,7 +199,7 @@ class KleinBackend:
 
             progress("generating", 0, steps)
             samples = comfy.sample.sample_custom(model, noise, 1.0, comfy.samplers.sampler_object("euler"), sigmas,
-                                                 positive, negative, empty, callback=callback, disable_pbar=True,
+                                                 positive, negative, empty, noise_mask=noise_mask, callback=callback, disable_pbar=True,
                                                  seed=params["seed"])
             check_cancel(cancel)
             progress("decoding", steps, steps)
@@ -185,7 +207,13 @@ class KleinBackend:
                 decoded = vae.decode(samples)
             pixels = decoded.reshape(-1, *decoded.shape[-3:])[0].detach().cpu().numpy()
         image = Image.fromarray(np.clip(pixels * 255.0, 0, 255).astype(np.uint8))
-        metadata = {"backend": "native", "engine": "klein", "variant": params["variant"], "prompt": params["prompt"],
+        if edit_mask is not None:
+            try:
+                image = composite_masked(image, source, edit_mask)
+            finally:
+                edit_mask.close()
+                source.close()
+        metadata = {"backend": "native", "engine": "klein", "masked": edit_mask is not None, "variant": params["variant"], "prompt": params["prompt"],
                     "seed": params["seed"], "steps": steps, "cfg": 1, "sampler": "euler", "scheduler": "flux2",
                     "model": Path(files["diffusion"]).name, "references": len(params["images"]),
                     "loras": [{"name": Path(l["path"]).name, "strength": l["strength"]} for l in params["loras"]]}

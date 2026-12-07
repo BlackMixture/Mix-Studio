@@ -32,7 +32,12 @@ test('the Studio form maps both Klein models onto the built-in engine and tolera
   assert.equal(legacyRequest('/api/generate', { ...form, editEngine: 'klein4' }, { files: [] }, null, {}).variant, 'klein4');
   const sized = legacyRequest('/api/generate', { ...form, editAspectOverride: true, width: 1344, height: 768 }, { files: [] }, null, {});
   assert.deepEqual([sized.width, sized.height], [1344, 768]);
-  assert.throws(() => legacyRequest('/api/generate', { ...form, maskImageName: 'm.png' }, { files: [] }, null, {}), /whole image/);
+  const masked = legacyRequest('/api/generate', { ...form, maskImageName: 'm.png', maskInfluence: 90, maskExpand: 20, editAspectOverride: true, width: 1344, height: 768 }, { files: [] }, null, {});
+  assert.deepEqual([masked.maskImageName, masked.maskExpand, masked.denoise, 'width' in masked], ['m.png', 20, 0.9, false], 'a masked Klein edit keeps its source shape');
+  assert.throws(() => legacyRequest('/api/generate', { ...form, editOutpaint: true }, { files: [] }, null, {}), /Expand and regions use Krea 2 or Qwen Edit/);
+  const backend = read('native-engine/klein_backend.py');
+  assert.match(backend, /noise_mask=noise_mask, callback=callback/);
+  assert.match(backend, /image = composite_masked\(image, source, edit_mask\)/, 'pixels outside the mask come from the source');
   for (const editEngine of ['krea2ref', 'krea2remix']) {
     const shared = legacyRequest('/api/generate', { ...form, editEngine, steps: 30 }, { files: [] }, null, {});
     assert.equal(shared.steps, 12, 'form steps are brought into the range the workflow supports');
