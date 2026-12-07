@@ -727,6 +727,29 @@
       "sha256": "37f9a931c215f040aa6d50f711f2cb115f713c46df1d0d6469a8bd7bfe9a60bb",
       "url": "https://huggingface.co/Comfy-Org/Real-ESRGAN_repackaged/resolve/5fd49b7b278836f48af63ecd314d0f98ab336105/RealESRGAN_x4plus.safetensors",
       "source": "https://huggingface.co/Comfy-Org/Real-ESRGAN_repackaged/blob/5fd49b7b278836f48af63ecd314d0f98ab336105/RealESRGAN_x4plus.safetensors"
+    },
+    {
+      "role": "krea2DepthModel",
+      "name": "da3_large.safetensors",
+      "repo": "depth-anything/DA3-LARGE-1.1",
+      "revision": "0e109ae307c5982f319a67cf6f9f99ccdc0ec97c",
+      "file": "model.safetensors",
+      "bytes": 1643843860,
+      "sha256": "739905c423cf0d6ccaf9e61a8401d82ba1ac32d7f4d3ee6dca8f92b377633f64",
+      "url": "https://huggingface.co/depth-anything/DA3-LARGE-1.1/resolve/0e109ae307c5982f319a67cf6f9f99ccdc0ec97c/model.safetensors",
+      "source": "https://huggingface.co/depth-anything/DA3-LARGE-1.1/blob/0e109ae307c5982f319a67cf6f9f99ccdc0ec97c/model.safetensors",
+      "renamed": true
+    },
+    {
+      "role": "krea2DepthLora",
+      "name": "depth-control-lora.safetensors",
+      "repo": "Patil/Krea-2-depth-controlnet",
+      "revision": "21889413aa7282a6e78bd510247cceccad034b24",
+      "file": "depth-control-lora.safetensors",
+      "bytes": 861995928,
+      "sha256": "fb80547ed79b47c1e3fea7bb9d36297e3917b2115fab6700ca1501350f9f483c",
+      "url": "https://huggingface.co/Patil/Krea-2-depth-controlnet/resolve/21889413aa7282a6e78bd510247cceccad034b24/depth-control-lora.safetensors",
+      "source": "https://huggingface.co/Patil/Krea-2-depth-controlnet/blob/21889413aa7282a6e78bd510247cceccad034b24/depth-control-lora.safetensors"
     }
   ]
 }

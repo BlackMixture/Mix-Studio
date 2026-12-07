@@ -15,6 +15,19 @@ test('a neural upscaler can be downloaded from the pinned catalog', () => {
   assert.ok(catalog.assets.every((entry) => entry.name.endsWith('.safetensors')), 'downloads stay safetensors only');
 });
 
+test('the Krea 2 depth guide models can be downloaded', () => {
+  const catalog = JSON.parse(read('native-engine/download-catalog.json'));
+  const model = catalog.assets.find((entry) => entry.role === 'krea2DepthModel');
+  const lora = catalog.assets.find((entry) => entry.role === 'krea2DepthLora');
+  assert.deepEqual([model.repo, model.file, model.name, model.renamed], ['depth-anything/DA3-LARGE-1.1', 'model.safetensors', 'da3_large.safetensors', true]);
+  assert.deepEqual([lora.repo, lora.name], ['Patil/Krea-2-depth-controlnet', 'depth-control-lora.safetensors']);
+  assert.ok(catalog.assets.every((entry) => entry.renamed === true || entry.file.split('/').pop() === entry.name), 'only a marked asset is saved under another name');
+  const { modelSetupRequest } = require('../lib/native-model-setup');
+  assert.deepEqual(modelSetupRequest({ engine: 'krea2', turbo: true, imageGuideMode: 'depth' }), { engine: 'krea2', options: { turbo: true, imageGuideMode: 'depth' } });
+  assert.throws(() => modelSetupRequest({ engine: 'krea2', imageGuideMode: 'style' }), { code: 'model_setup_invalid' });
+  assert.match(read('lib/native-model-downloads.js'), /opts\.imageGuideMode === 'depth' \? \['krea2DepthModel', 'krea2DepthLora'\] : \[\]/);
+});
+
 test('Smart Select has its own model setup and reuses the SAM 3.1 Multiplex download', () => {
   const { modelSetupRequest } = require('../lib/native-model-setup');
   assert.deepEqual(modelSetupRequest({ engine: 'smart_mask' }), { engine: 'smart_mask', options: {} });

@@ -50,7 +50,7 @@
     if (options.engine === 'ltx_faceid') return 'LTX Face ID · existing files';
     if (options.engine === 'rife') return 'RIFE Smooth · existing model';
     if (options.engine === 'depth_preview') return 'Depth preview · existing files';
-    if (options.imageGuideMode === 'depth') return `Krea 2 · Depth guide${options.turbo === false ? ' · Raw' : ''} · existing files`;
+    if (options.imageGuideMode === 'depth') return `Krea 2 · Depth guide${options.turbo === false ? ' · Raw' : ''}`;
     if (options.engine === 'ltx25_alpha') return options.alphaModelMode === 'int8' ? 'LTX 2.5 · Alpha INT8 · Preview' : 'LTX 2.5 · Alpha Gen';
     if (options.engine === 'wan') return `Wan 2.2 · ${options.mode === 'i2v' ? 'Image to video' : 'Text to video'} · ${options.quality === 'quality' ? 'Quality' : 'Fast'}`;
     if (options.engine === 'qwen' || options.engine === 'ltx25') return `${label} · ${options.quality === 'quality' ? 'Quality' : 'Fast'}`;
@@ -201,7 +201,7 @@
           const actions = document.createElement('div'); actions.className = 'native-model-review-actions';
           for (const [label, options] of setups[family]) {
             if (options.alphaModelMode === 'int8' && !snapshot.capabilities?.alphaModelModes?.includes('int8')) continue;
-            const review = button(options.engine === 'ltx_faceid' ? 'Choose existing Face ID files' : options.engine === 'rife' ? 'Choose existing RIFE model' : options.imageGuideMode === 'depth' ? 'Choose existing Depth guide files' : `Review ${label} models`, () => reviewDownloads(options));
+            const review = button(options.engine === 'ltx_faceid' ? 'Choose existing Face ID files' : options.engine === 'rife' ? 'Choose existing RIFE model' : `Review ${label} models`, () => reviewDownloads(options));
             review.dataset.modelMutation = '1'; actions.append(review);
           }
           group.append(actions);
@@ -224,7 +224,7 @@
     }
     for (const node of sheet.querySelectorAll('[data-model-mutation],.native-model-location button')) node.disabled = blocked || !snapshot.owner;
     renderProgress(); renderAccess();
-    const existingFilesOnly = reviewOptions?.imageGuideMode === 'depth' || reviewOptions?.engine === 'depth_preview' || ['rife', 'ltx_faceid'].includes(reviewOptions?.engine);
+    const existingFilesOnly = reviewOptions?.engine === 'depth_preview' || ['rife', 'ltx_faceid'].includes(reviewOptions?.engine);
     el('nativeModelPlan').setAttribute('aria-label', existingFilesOnly ? (reviewOptions?.engine === 'ltx_faceid' ? 'Choose existing Face ID model files' : reviewOptions?.engine === 'rife' ? 'Choose existing RIFE model file' : 'Choose existing depth model files') : 'Review missing model downloads');
     el('nativeModelDownloadStart').disabled = blocked || !plan?.canStart || !snapshot.owner;
     el('nativeModelDownloadStart').hidden = existingFilesOnly;
@@ -397,7 +397,7 @@
       render(); el('nativeModelPlanTitle').focus({ preventScroll: true });
       el('nativeModelPlan').scrollIntoView?.({ block: 'nearest', behavior: 'instant' }); return;
     }
-    if (options.imageGuideMode === 'depth' || options.engine === 'depth_preview') {
+    if (options.engine === 'depth_preview') {
       const id = options.engine === 'depth_preview' ? 'depth-preview' : options.turbo === false ? 'krea2-depth-raw' : 'krea2-depth';
       const pipeline = snapshot.library?.pipelines?.find(entry => entry.id === id);
       el('nativeModelPlan').hidden = false; el('nativeModelPlanTitle').textContent = setupTitle(options);
