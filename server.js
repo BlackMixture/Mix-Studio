@@ -4378,9 +4378,15 @@ async function requestSmartPlan(provider, prompt, references, profileId, onProgr
         : 'The local model is writing the production plan…');
       // The built-in engine writes the plan with the Krea 2 text encoder, so no ComfyUI is involved.
       if (nativeStudio) {
+        // The small built-in model tends to drop these two scene fields, which forces a second pass.
+        const builtInReminder = 'Checklist before you answer: every scenes entry has a numeric durationSeconds between 5 and 10 and a boolean usesSubjectReference, the scene durations add up to output.durationSeconds, and title, summary, output, subject, visualStyle, directorialApproach, imagePrompt and videoPrompt are all present at the top level. Use aspectRatio 16:9 for video unless the brief asks for a different shape. Write a real plan with real values; never repeat the schema.';
         return nativeStudio.smartPlan({
-          instruction: schemaInstruction, request: userInput, maxTokens: 8192, seed: Math.floor(Math.random() * 2 ** 31),
+          instruction: schemaInstruction, request: `${userInput}\n\n${builtInReminder}`, maxTokens: 8192, seed: Math.floor(Math.random() * 2 ** 31),
         }, profileId).then((result) => {
+          // Set MIX_SMART_PLAN_DEBUG=1 to keep the raw model text for diagnosing a weak plan.
+          if (process.env.MIX_SMART_PLAN_DEBUG === '1') {
+            try { fs.writeFileSync(path.join(DATA, `smart-plan-debug-${pass}.txt`), result.text); } catch { /* diagnostics only */ }
+          }
           onProgress(pass, pass === 'repair' ? 'Checking the completed production plan…' : 'Checking the first production draft…', '');
           return result.text;
         });

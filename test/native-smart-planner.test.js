@@ -72,7 +72,7 @@ test('Smart mode runs in the built-in engine without ComfyUI', () => {
   const block = server.slice(server.indexOf("code: 'native_unsupported' });") - 500, server.indexOf("code: 'native_unsupported' });"));
   assert.doesNotMatch(server.match(/\/\^\\\/api\\\/\(\?:comfy\|dependencies\|setup\|[^)]*\)/)[0], /smart/, 'Smart routes are no longer blocked in the built-in engine');
   assert.match(server, /route === '\/api\/smart\/transcribe'\n\s+\|\| \/\^/, 'voice input stays unavailable until it has a built-in transcriber');
-  assert.match(server, /if \(nativeStudio\) \{\n\s+return nativeStudio\.smartPlan\(\{/, 'local planning uses the built-in planner');
+  assert.match(server, /if \(nativeStudio\) \{[\s\S]{0,900}return nativeStudio\.smartPlan\(\{/, 'local planning uses the built-in planner');
   assert.match(server, /jobs\.get\(jobId\) \|\| \(nativeStudio \? nativeUiJobs\.get\(jobId\) : null\)/, 'Smart steps track built-in engine jobs');
   assert.match(server, /if \(context\?\.smartRunId && \(event === 'jobDone' \|\| event === 'jobError'\)\)/, 'built-in jobs report back to their Smart run');
   assert.match(server, /nativeStudio \? nativeUiCompat\.galleryInputName\(item\.id\)/, 'reference stills are passed by gallery id, with no ComfyUI upload');
@@ -91,6 +91,10 @@ test('The worker registers the Smart planner backend everywhere engines are list
   assert.match(backend, /def validate\(params\):/);
   assert.match(backend, /output_file\(params\.get\("outputPath"\), "\.txt"\)/);
   assert.match(backend, /reserved model tokens/);
+  assert.match(backend, /PLAN_PREFILL = '\{\\n  "schemaVersion": 1,\\n  "title": "'/, 'the answer is started so the model writes a plan instead of repeating the schema');
+  assert.match(backend, /<\/think>\\n" \+ PLAN_PREFILL\)/);
+  assert.match(backend, /text = PLAN_PREFILL \+ text/);
+  assert.match(read('server.js'), /MIX_SMART_PLAN_DEBUG === '1'/, 'raw plan text is only kept when diagnostics are switched on');
   assert.doesNotMatch(read('native-engine/smart_plan_backend.py'), /\r/, 'engine sources keep LF endings');
 });
 

@@ -7,6 +7,9 @@ from inference_core import NativeError, absolute_file, bootstrap, check_cancel, 
 
 MAX_INSTRUCTION = 60000
 MAX_REQUEST = 60000
+# The answer is started for the model. Without this the small encoder sometimes repeats the
+# JSON schema from its instructions instead of writing a plan.
+PLAN_PREFILL = '{\n  "schemaVersion": 1,\n  "title": "'
 
 
 def capabilities():
@@ -41,10 +44,12 @@ def validate(params):
 def plan_text(text):
     if not isinstance(text, str):
         return None
-    text = re.sub(r"\A<\|im_start\|>assistant\r?\n", "", text.strip(), count=1)
+    # The decoder can echo a role boundary before the answer, with or without the role name.
+    text = re.sub(r"\A(?:<\|im_start\|>(?:assistant)?\s*)+", "", text.strip())
     if "</think>" in text:
         text = text.rsplit("</think>", 1)[1]
-    text = re.sub(r"(?:<\|im_end\|>|<\|endoftext\|>|<eos>|<\|end_of_turn\|>)\s*$", "", text.strip()).strip()
+    text = re.sub(r"\A(?:<\|im_start\|>(?:assistant)?\s*)+", "", text.strip())
+    text = re.sub(r"(?:\s*(?:<\|im_end\|>|<\|endoftext\|>|<eos>|<\|end_of_turn\|>))+\s*$", "", text).strip()
     return text if text and len(text) <= 400000 else None
 
 
@@ -96,7 +101,7 @@ class SmartPlanBackend:
         try:
             progress("planning", 0, budget)
             formatted = ("<|im_start|>system\n" + params["instruction"] + "<|im_end|>\n<|im_start|>user\n" + params["request"]
-                         + "<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n")
+                         + "<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n" + PLAN_PREFILL)
             with torch.no_grad():
                 tokens = clip.tokenize(formatted, skip_template=True, min_length=1, thinking=False)
                 generated = clip.generate(tokens, do_sample=True, max_length=budget, temperature=0.6,
@@ -104,6 +109,8 @@ class SmartPlanBackend:
                                           seed=params["seed"], mtp=False)
                 check_cancel(cancel)
                 text = plan_text(clip.decode(generated, skip_special_tokens=False))
+                if text and not text.lstrip().startswith("{"):
+                    text = PLAN_PREFILL + text
         except NativeError:
             raise
         except Exception as error:
