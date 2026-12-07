@@ -6030,12 +6030,10 @@ function renderSmartFeatureAccess() {
   if (row) row.hidden = !(experimental || nativeSmartModeAvailable());
   const toggle = $('#smartModeToggle');
   if (toggle) toggle.setAttribute('aria-checked', String(enabled));
-  // Voice input and plans from reference images are not in the built-in engine yet.
+  // Reference-led plans need Krea 2 Edit in the built-in engine.
   const builtIn = nativeBackend();
-  const voice = $('#smartVoiceBtn');
-  if (voice) voice.style.display = builtIn ? 'none' : '';
   const referenceInputs = document.querySelector('.smart-reference-inputs');
-  if (referenceInputs) referenceInputs.style.display = builtIn ? 'none' : '';
+  if (referenceInputs) referenceInputs.style.display = builtIn && !featureEnabled('edit.krea2ref') ? 'none' : '';
   const tab = $('#createMiddleTab');
   const drawer = $('#drawerMiddleCreate');
   const regionPath = 'M3 3h6v2H5v4H3V3Zm12 0h6v6h-2V5h-4V3ZM3 15h2v4h4v2H3v-6Zm16 0h2v6h-6v-2h4v-4ZM8 8h8v8H8V8Zm2 2v4h4v-4h-4Z';

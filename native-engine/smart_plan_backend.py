@@ -21,8 +21,9 @@ def validate(params):
     allowed = {"engine", "models", "instruction", "request", "maxTokens", "seed", "outputPath", "jobId", "images"}
     if not isinstance(params, dict) or set(params) - allowed or params.get("engine") != "smart_plan":
         raise NativeError("invalid_params", "Smart planning accepts an instruction, a request and a text encoder.")
-    if params.get("images"):
-        raise NativeError("unsupported_feature", "Smart planning in the built-in engine does not read reference images yet.")
+    images = params.get("images", [])
+    if not isinstance(images, list) or len(images) > 2:
+        raise NativeError("invalid_params", "Smart planning reads up to two reference images.")
     models = params.get("models")
     if not isinstance(models, dict) or set(models) != {"textEncoder"}:
         raise NativeError("invalid_params", "Smart planning needs the Krea 2 text encoder.")
@@ -37,6 +38,7 @@ def validate(params):
         raise NativeError("invalid_params", "seed must be a non-negative integer.")
     return {"engine": "smart_plan", "models": {"textEncoder": absolute_file(models["textEncoder"], "Text encoder", ".safetensors")},
             "instruction": instruction, "request": request,
+            "images": [absolute_file(value, "Reference image") for value in images],
             "maxTokens": number(params.get("maxTokens", 8192), "maxTokens", 256, 8192, True),
             "seed": seed, "outputPath": output_file(params.get("outputPath"), ".txt")}
 
@@ -51,6 +53,41 @@ def plan_text(text):
     text = re.sub(r"\A(?:<\|im_start\|>(?:assistant)?\s*)+", "", text.strip())
     text = re.sub(r"(?:\s*(?:<\|im_end\|>|<\|endoftext\|>|<eos>|<\|end_of_turn\|>))+\s*$", "", text).strip()
     return text if text and len(text) <= 400000 else None
+
+
+def reference_image(paths):
+    """One image for the vision encoder: a single reference, or two side by side.
+
+    The planning instruction describes two references as the left and right panels of one
+    composite separated by a narrow black divider, so that is exactly what is built here.
+    """
+    import numpy as np
+    import torch
+    from PIL import Image
+    from image_edit import read_rgb
+    panels = []
+    try:
+        for filename in paths:
+            image = read_rgb(filename)
+            image.thumbnail((768, 768), Image.Resampling.LANCZOS)
+            panels.append(image)
+        if len(panels) == 1:
+            canvas = panels[0].copy()
+        else:
+            height = min(panel.height for panel in panels)
+            scaled = [panel.resize((max(1, round(panel.width * height / panel.height)), height), Image.Resampling.LANCZOS) for panel in panels]
+            canvas = Image.new("RGB", (scaled[0].width + 16 + scaled[1].width, height), (0, 0, 0))
+            canvas.paste(scaled[0], (0, 0))
+            canvas.paste(scaled[1], (scaled[0].width + 16, 0))
+            for panel in scaled:
+                panel.close()
+        try:
+            return torch.from_numpy(np.array(canvas).astype(np.float32) / 255.0).unsqueeze(0)
+        finally:
+            canvas.close()
+    finally:
+        for panel in panels:
+            panel.close()
 
 
 class SmartPlanBackend:
@@ -100,10 +137,13 @@ class SmartPlanBackend:
         comfy.utils.PROGRESS_BAR_HOOK = hook
         try:
             progress("planning", 0, budget)
-            formatted = ("<|im_start|>system\n" + params["instruction"] + "<|im_end|>\n<|im_start|>user\n" + params["request"]
+            vision = reference_image(params["images"]) if params["images"] else None
+            formatted = ("<|im_start|>system\n" + params["instruction"] + "<|im_end|>\n<|im_start|>user\n"
+                         + ("<|vision_start|><|image_pad|><|vision_end|>" if vision is not None else "") + params["request"]
                          + "<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n" + PLAN_PREFILL)
             with torch.no_grad():
-                tokens = clip.tokenize(formatted, skip_template=True, min_length=1, thinking=False)
+                tokens = clip.tokenize(formatted, skip_template=True, min_length=1, thinking=False,
+                                       **({"images": [vision]} if vision is not None else {}))
                 generated = clip.generate(tokens, do_sample=True, max_length=budget, temperature=0.6,
                                           top_k=64, top_p=0.95, min_p=0.05, repetition_penalty=1.05, presence_penalty=0.0,
                                           seed=params["seed"], mtp=False)

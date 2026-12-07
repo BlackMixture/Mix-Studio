@@ -62,8 +62,8 @@ test('Krea 2 Edit is offered only when the Identity Edit LoRA is in the model li
 
 test('the engine runs Krea 2 Edit with the vendored nodes and credits them', () => {
   const backend = read('native-engine/krea2_backend.py');
-  assert.match(backend, /def validate_identity_edit\(params\):/);
-  assert.match(backend, /if params\.get\("identityEdit"\):\n        return validate_identity_edit\(params\)/);
+  assert.match(backend, /def validate_identity_edit\(params, remix=False\):/);
+  assert.match(backend, /if params\.get\("identityEdit"\):\n        return validate_identity_edit\(params\)\n/);
   assert.match(backend, /from krea2edit_nodes import Krea2EditGroundedEncode, Krea2EditModelPatch/);
   assert.match(backend, /"euler", "simple", positive, negative, latent/);
   assert.match(backend, /fit_mode="fit"/);
@@ -73,4 +73,29 @@ test('the engine runs Krea 2 Edit with the vendored nodes and credits them', () 
   assert.match(nodes, /class Krea2EditModelPatch:/);
   assert.match(fs.readFileSync(path.join(root, 'third-party/krea2edit/LICENSE'), 'utf8'), /Apache License/);
   assert.match(read('third-party/krea2edit/NOTICE.md'), /lbouaraba\/comfyui-krea2edit/);
+});
+test('Krea 2 Remix takes up to four references, samples without CFG and needs no extra model', () => {
+  const request = generationRequest({ engine: 'krea2', remix: true, prompt: 'Blend these into one poster', refImages: ['a.png', 'b.png', 'c.png', 'd.png'] });
+  assert.deepEqual([request.remix, request.steps, request.cfg, request.denoise, request.refImages.length], [true, 8, 1, 1, 4]);
+  assert.equal('width' in request, false);
+  const base = { engine: 'krea2', remix: true, prompt: 'x', refImages: ['a.png'] };
+  assert.throws(() => generationRequest({ ...base, refImages: ['1.png', '2.png', '3.png', '4.png', '5.png'] }), /up to 4/);
+  assert.throws(() => generationRequest({ ...base, cfg: 3 }), /without CFG/);
+  assert.throws(() => generationRequest({ ...base, maskImageName: 'm.png' }), /cannot be combined/);
+  assert.throws(() => generationRequest({ ...base, refBoost: 4 }), /applies to Krea 2 Edit/);
+  const mapped = legacyRequest('/api/generate', { mode: 'edit', editEngine: 'krea2remix', refImages: ['a.png', 'b.png'], prompt: 'x', batch: 1, loras: [] }, { files: [] }, null, {});
+  assert.deepEqual([mapped.engine, mapped.remix, mapped.refImages.length], ['krea2', true, 2]);
+  assert.throws(() => legacyRequest('/api/generate', { mode: 'edit', editEngine: 'krea2remix', refImages: ['a.png'], prompt: 'x', editOutpaint: true }, { files: [] }, null, {}), /whole image/);
+  const backend = read('native-engine/krea2_backend.py');
+  assert.match(backend, /from krea2_rebalance\.krea2 import Krea2EditRebalance/);
+  assert.match(backend, /refocus_strength=0\.8, guidance_strength=0\.5/);
+  assert.match(backend, /if params\.get\("identityEdit"\) and params\.get\("remix"\):/);
+  for (const file of ['conditioning_rebalance.py', 'krea2.py']) {
+    const source = fs.readFileSync(path.join(root, 'native-engine/krea2_rebalance', file), 'utf8');
+    assert.match(source, /^# Vendored from https:\/\/github\.com\/nova452\/ComfyUI-Conditioning-Rebalance \(commit e0a9bf0\), Apache License 2\.0\./);
+    assert.doesNotMatch(source, /\r/);
+  }
+  assert.match(fs.readFileSync(path.join(root, 'third-party/conditioning-rebalance/LICENSE'), 'utf8'), /Apache License/);
+  assert.match(read('lib/native-ui-compat.js'), /'edit\.krea2remix': true/);
+  assert.match(read('public/native-adapter.js'), /'edit\.krea2', 'edit\.krea2remix', 'edit\.qwen'/);
 });

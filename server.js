@@ -4395,7 +4395,7 @@ async function requestSmartPlan(provider, prompt, references, profileId, onProgr
         // The small built-in model tends to drop these two scene fields, which forces a second pass.
         const builtInReminder = 'Checklist before you answer: every scenes entry has a numeric durationSeconds between 5 and 10 and a boolean usesSubjectReference, the scene durations add up to output.durationSeconds, and title, summary, output, subject, visualStyle, directorialApproach, imagePrompt and videoPrompt are all present at the top level. Use aspectRatio 16:9 for video unless the brief asks for a different shape. Write a real plan with real values; never repeat the schema.';
         return nativeStudio.smartPlan({
-          instruction: schemaInstruction, request: `${userInput}\n\n${builtInReminder}`, maxTokens: 8192, seed: Math.floor(Math.random() * 2 ** 31),
+          instruction: schemaInstruction, request: `${userInput}\n\n${builtInReminder}`, imageNames: references.map((reference) => reference.name), maxTokens: 8192, seed: Math.floor(Math.random() * 2 ** 31),
         }, profileId).then((result) => {
           // Set MIX_SMART_PLAN_DEBUG=1 to keep the raw model text for diagnosing a weak plan.
           if (process.env.MIX_SMART_PLAN_DEBUG === '1') {
@@ -8141,7 +8141,6 @@ async function handleApiRequest(req, res, url) {
       return handleNativePromptRoute(req, res, url, route, profile);
     }
     if ((MANAGED_GENERATION_ROUTES.has(route) && route !== '/api/upload')
-      || route === '/api/smart/transcribe'
       || /^\/api\/(?:comfy|dependencies|setup|director|splats|h3|models\/cleanup|debug|prompt\/local-model)(?:\/|$)/.test(route)) {
       return json(res, 409, { error: 'This workflow is not yet available in the native engine.', code: 'native_unsupported' });
     }
@@ -8214,8 +8213,9 @@ async function handleApiRequest(req, res, url) {
     const references = normalizeSmartReferences(body.references);
     const requestId = smartPlanRequestId(body.requestId) || crypto.randomUUID();
       const provider = configuredSmartPlannerLlm();
-    if (nativeStudio && references.length) {
-      return json(res, 409, { error: 'Reference images for Smart plans are not available in the built-in engine yet. Remove them and describe the subject in your brief.', code: 'native_unsupported' });
+    // Reference-led productions use Krea 2 Edit, which needs the Identity Edit LoRA in the built-in engine.
+    if (nativeStudio && references.length && !(modelLibrary.snapshot().files || []).some((file) => file.roles.includes('krea2IdentityLora'))) {
+      return json(res, 409, { error: 'To plan from your own reference images, add the Identity Edit LoRA (krea2_identity_edit_v1_2.safetensors) to a model folder. Or remove the images and describe the subject in your brief.', code: 'model_missing' });
     }
     const prompt = smartPlanningPrompt(brief, { references });
     const publicProvider = { provider: provider.provider, label: provider.label, model: provider.model };

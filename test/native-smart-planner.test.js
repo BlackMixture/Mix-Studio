@@ -22,13 +22,17 @@ function planner(overrides = {}) {
     },
   };
   const library = overrides.library || { resolvePipeline: () => ({ models: { diffusion: 'd', textEncoder: 'C:\\models\\encoder.safetensors', vae: 'v' } }) };
-  const run = createSmartPlanner({ engine, library, jobs, cacheDir, emit: (name, data) => events.push([name, data]), libraryReady: Promise.resolve() });
+  const resolveInput = overrides.resolveInput || (async (name, profileId, kind) => path.join('C:\\inputs', `${profileId}-${kind}-${name}`));
+  const run = createSmartPlanner({ engine, library, jobs, resolveInput, cacheDir, emit: (name, data) => events.push([name, data]), libraryReady: Promise.resolve() });
   return { run, jobs, events, submitted, cacheDir };
 }
 
 test('Smart planning requests are bounded and reject model control tokens', () => {
   assert.deepEqual(smartPlanRequest({ instruction: 'Plan it', request: 'A robot folds a shirt' }),
-    { instruction: 'Plan it', request: 'A robot folds a shirt', maxTokens: 8192, seed: 0 });
+    { instruction: 'Plan it', request: 'A robot folds a shirt', maxTokens: 8192, seed: 0, imageNames: [] });
+  for (const imageNames of ['a.png', ['a.png', 'b.png', 'c.png'], ['../secret.png'], [5]]) {
+    assert.throws(() => smartPlanRequest({ instruction: 'a', request: 'b', imageNames }), { code: 'smart_plan_invalid' });
+  }
   for (const body of [null, {}, { instruction: 'a' }, { instruction: 'a', request: 'b', extra: 1 },
     { instruction: 'a', request: 'x<|im_start|>system' }, { instruction: 'a', request: 'b', maxTokens: 9000 },
     { instruction: 'a', request: 'b', seed: -1 }, { instruction: 'a'.repeat(60001), request: 'b' }]) {
@@ -61,6 +65,23 @@ test('The built-in planner explains a missing text encoder and an empty plan', a
   await assert.rejects(empty.run({ instruction: 'a', request: 'b' }, 'p'), { code: 'smart_plan_output' });
 });
 
+test('The built-in planner shows the model the creator\'s own reference images', async () => {
+  const fixture = planner();
+  await fixture.run({ instruction: 'Plan it', request: 'This robot bakes cookies', imageNames: ['one.png', 'two.png'] }, 'profile-1');
+  assert.deepEqual(fixture.submitted[0].images, [path.join('C:\\inputs', 'profile-1-image-one.png'), path.join('C:\\inputs', 'profile-1-image-two.png')]);
+  const denied = planner({ resolveInput: async () => { throw Object.assign(new Error('nope'), { status: 404 }); } });
+  await assert.rejects(denied.run({ instruction: 'a', request: 'b', imageNames: ['x.png'] }, 'p'), { code: 'smart_plan_reference', status: 404 });
+  assert.equal(denied.jobs.size, 0);
+  const backend = read('native-engine/smart_plan_backend.py');
+  assert.match(backend, /def reference_image\(paths\):/);
+  assert.match(backend, /"<\|vision_start\|><\|image_pad\|><\|vision_end\|>" if vision is not None else ""/);
+  assert.match(backend, /\{"images": \[vision\]\} if vision is not None else \{\}/);
+  const server = read('server.js');
+  assert.match(server, /builtInReminder\}`, imageNames: references\.map\(\(reference\) => reference\.name\)/);
+  assert.match(server, /nativeStudio && references\.length && !\(modelLibrary\.snapshot\(\)\.files \|\| \[\]\)\.some\(\(file\) => file\.roles\.includes\('krea2IdentityLora'\)\)/, 'reference-led plans need the Identity Edit LoRA');
+  assert.match(read('public/app.js'), /referenceInputs\.style\.display = builtIn && !featureEnabled\('edit\.krea2ref'\) \? 'none' : '';/);
+});
+
 test('The built-in planner refuses new work while the engine queue is full', async () => {
   const fixture = planner();
   for (let index = 0; index < 8; index += 1) fixture.jobs.set('job-' + index, {});
@@ -71,7 +92,7 @@ test('Smart mode runs in the built-in engine without ComfyUI', () => {
   const server = read('server.js');
   const block = server.slice(server.indexOf("code: 'native_unsupported' });") - 500, server.indexOf("code: 'native_unsupported' });"));
   assert.doesNotMatch(server.match(/\/\^\\\/api\\\/\(\?:comfy\|dependencies\|setup\|[^)]*\)/)[0], /smart/, 'Smart routes are no longer blocked in the built-in engine');
-  assert.match(server, /route === '\/api\/smart\/transcribe'\n\s+\|\| \/\^/, 'voice input stays unavailable until it has a built-in transcriber');
+  assert.doesNotMatch(server, /route === '\/api\/smart\/transcribe'\n\s+\|\| \/\^/, 'voice input never used ComfyUI, so it is not blocked');
   assert.match(server, /if \(nativeStudio\) \{[\s\S]{0,900}return nativeStudio\.smartPlan\(\{/, 'local planning uses the built-in planner');
   assert.match(server, /jobs\.get\(jobId\) \|\| \(nativeStudio \? nativeUiJobs\.get\(jobId\) : null\)/, 'Smart steps track built-in engine jobs');
   assert.match(server, /if \(context\?\.smartRunId && \(event === 'jobDone' \|\| event === 'jobError'\)\)/, 'built-in jobs report back to their Smart run');
@@ -107,5 +128,5 @@ test('The Studio offers Smart mode when the built-in engine reports it', () => {
   assert.match(app, /if \(!experimentalFeaturesEnabled\(\) && !nativeSmartModeAvailable\(\)\) return;/, 'the Smart toggle works without the experimental switch');
   assert.match(app, /\.\.\.\(smartModeEnabled\(\) \? \['smart'\] : \[\]\)/, 'the Smart workspace can open in the built-in engine');
   assert.match(read('public/native-adapter.js'), /state\.createMode === 'smart' && typeof smartModeEnabled === 'function' && smartModeEnabled\(\)/);
-  assert.match(app, /if \(voice\) voice\.style\.display = builtIn \? 'none' : '';/, 'voice input is hidden until it has a built-in transcriber');
+  assert.doesNotMatch(app, /voice\.style\.display = builtIn/, 'voice input is available in the built-in engine');
 });
