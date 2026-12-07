@@ -1,6 +1,6 @@
 {
   "name": "mix-studio",
-  "version": "1.4.0-alpha.10",
+  "version": "1.4.0-alpha.11",
   "description": "A desktop studio for local image and video generation",
   "private": true,
   "main": "desktop/main.cjs",
@@ -14,8 +14,74 @@
   "engines": {
     "node": ">=22"
   },
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test",
+    "desktop": "electron .",
+    "desktop:smoke": "electron . --desktop-smoke",
+    "dist:win": "electron-builder --win --x64 --publish never",
+    "dist:dir": "electron-builder --win --x64 --dir --publish never"
+  },
   "dependencies": {
     "7zip-bin": "5.2.0",
     "electron-updater": "6.8.11"
+  },
+  "devDependencies": {
+    "electron": "45.6.1",
+    "electron-builder": "26.18.0"
+  },
+  "build": {
+    "appId": "com.blackmixture.mixstudio",
+    "productName": "Mix Studio",
+    "copyright": "Copyright (c) Black Mixture. GPL-3.0-only.",
+    "artifactName": "MixStudio-Setup-${version}.${ext}",
+    "directories": {
+      "output": "dist-desktop",
+      "buildResources": "desktop/build"
+    },
+    "files": [
+      "package.json",
+      "desktop/**/*",
+      "!desktop/build/**"
+    ],
+    "asarUnpack": [
+      "node_modules/7zip-bin/**"
+    ],
+    "extraResources": [
+      {
+        "from": ".",
+        "to": "backend",
+        "filter": [
+          "server.js",
+          "release.json",
+          "LICENSE",
+          "lib/**",
+          "public/**",
+          "installer/**",
+          "native-engine/**",
+          "!**/__pycache__/**"
+        ]
+      },
+      { "from": "companion", "to": "companion" },
+      { "from": "third-party", "to": "third-party" }
+    ],
+    "win": {
+      "target": [{ "target": "nsis", "arch": ["x64"] }],
+      "icon": "desktop/build/icon.ico"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "uninstallDisplayName": "Mix Studio ${version}"
+    },
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "BlackMixture",
+        "repo": "Mix-Studio",
+        "releaseType": "draft"
+      }
+    ]
   }
 }

@@ -35,3 +35,8 @@ _archive/
 .DS_Store
 Thumbs.db
 *.log
+
+# Desktop app build output
+dist-desktop/
+.desktop-build/
+.desktop-smoke/
