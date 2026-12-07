@@ -7908,7 +7908,7 @@ async function handleApiRequest(req, res, url) {
       const video = source?.videos?.find((entry) => entry.id === body.videoId);
       if (!source || !video) return json(res, 404, { error: 'Video not found in this profile.' });
       const info = video.info || {};
-      const params = nativeUiCompat.legacyRequest(route, body, modelLibrary.snapshot(), source, { externalPromptAi: nativePromptAi.status().configured });
+      const params = nativeUiCompat.legacyRequest(route, body, modelLibrary.snapshot(), source, { externalPromptAi: nativePromptAi.status().configured, localPromptAi: nativePromptAi.status().builtIn === true });
       const exportPair = route === '/api/video/export-alpha' ? require('./lib/video-finishing').alphaExportSource(source, body.videoId, body.format, body.sourceVideoId) : null;
       if (exportPair) {
         for (const entry of nativeExportRecords(source)) {
@@ -7950,7 +7950,7 @@ async function handleApiRequest(req, res, url) {
       const source = request.id && visibleNativeGalleryItem(profile.id, isPrivateUnlocked(req), request.id);
       if (request.id && !source) return json(res, 404, { error: 'Image not found in this profile.' });
       if (['/api/video/upscale', '/api/video/alpha', '/api/video/interpolate'].includes(body.route) && !source?.videos?.some((video) => video.id === request.videoId)) return json(res, 404, { error: 'Video not found in this profile.' });
-      const params = nativeUiCompat.legacyRequest(body.route, request, modelLibrary.snapshot(), source, { externalPromptAi: nativePromptAi.status().configured });
+      const params = nativeUiCompat.legacyRequest(body.route, request, modelLibrary.snapshot(), source, { externalPromptAi: nativePromptAi.status().configured, localPromptAi: nativePromptAi.status().builtIn === true });
       return json(res, 200, await withNativeInputAccess(req, () => nativeStudio.estimate(params, profile.id)));
     }
     if (['/api/generate', '/api/animate', '/api/upscale'].includes(route) && req.method === 'POST') {
@@ -7970,7 +7970,7 @@ async function handleApiRequest(req, res, url) {
       delete body.editSequence;
       if (editSequence) body.prompt = editSequence.prompts[editSequence.index];
       const sequenceForm = editSequence ? { ...body } : null;
-      const params = nativeUiCompat.legacyRequest(route, body, modelLibrary.snapshot(), source, { externalPromptAi: nativePromptAi.status().configured });
+      const params = nativeUiCompat.legacyRequest(route, body, modelLibrary.snapshot(), source, { externalPromptAi: nativePromptAi.status().configured, localPromptAi: nativePromptAi.status().builtIn === true });
       let queuedId;
       let result;
       try {

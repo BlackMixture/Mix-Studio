@@ -16457,7 +16457,7 @@ function renderEngineInfoList(kind = 'video') {
 
 function renderEditModelSummary() {
   const definition = EDIT_ENGINE_TASKS[state.editEngine] || EDIT_ENGINE_TASKS.klein4;
-  const task = editOutpaintActive() ? 'Expand Canvas' : nativeBackend() ? (state.editEngine === 'qwen21' ? definition.task : hasEditMask() ? 'Edit Selected Area' : state.editEngine === 'qwen' ? 'Combine Images' : 'Image edits and inpainting')
+  const task = editOutpaintActive() ? 'Expand Canvas' : nativeBackend() ? (state.editEngine === 'qwen21' ? definition.task : hasEditMask() ? 'Edit Selected Area' : ['klein9', 'klein4', 'krea2ref', 'krea2remix'].includes(state.editEngine) ? definition.task : state.editEngine === 'qwen' ? 'Combine Images' : 'Image edits and inpainting')
     : (hasEditMask() ? 'Edit Selected Area' : definition.task);
   $('#editEngineSelected').textContent = definition.model;
   $('#editEngineNote').textContent = task;

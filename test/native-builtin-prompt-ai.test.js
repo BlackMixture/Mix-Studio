@@ -8,12 +8,12 @@ const { smartPlanRequest } = require('../lib/native-smart-planner');
 
 const read = (file) => fs.readFileSync(path.join(__dirname, '..', file), 'utf8').replace(/\r\n/g, '\n');
 
-test('the built-in encoder covers the prompt assistant and image descriptions only', () => {
+test('the built-in encoder covers the prompt assistant, image descriptions and Auto Motion', () => {
   const off = providerStatus({ provider: 'local' });
   assert.deepEqual([off.configured, off.revise, off.describe, off.builtIn], [false, false, false, false]);
   const on = providerStatus({ provider: 'local' }, true);
-  assert.deepEqual([on.configured, on.revise, on.describe, on.builtIn, on.enhance, on.autoMotion], [false, true, true, true, false, false],
-    'Enhance and Auto Motion during a generation still need an external provider');
+  assert.deepEqual([on.configured, on.revise, on.describe, on.builtIn, on.enhance, on.autoMotion], [false, true, true, true, false, true],
+    'Enhance during a generation still needs an external provider');
   const external = providerStatus({ provider: 'openai', model: 'gpt', apiKey: 'k', label: 'OpenAI' }, true);
   assert.deepEqual([external.configured, external.builtIn, external.revise], [true, false, true], 'a chosen external provider is used instead');
 });
@@ -54,5 +54,10 @@ test('text requests share the planner job without the plan scaffolding', () => {
   assert.match(server, /imageNames: \(imageNames \|\| \[\]\)\.slice\(0, 8\), mode: 'text',/);
   const app = read('public/app.js');
   assert.match(app, /\$\('#createImageToPrompt'\)\.hidden = !NativeAdapter\.promptAvailable\(lastMeta\?\.native, 'describe'\);/);
-  assert.match(read('public/native-adapter.js'), /if \(ai\?\.builtIn === true && \['revise', 'describe'\]\.includes\(feature\)\) return ai\[feature\] === true;/);
+  assert.match(read('public/native-adapter.js'), /if \(ai\?\.builtIn === true && \['revise', 'describe', 'autoMotion'\]\.includes\(feature\)\) return ai\[feature\] === true;/);
+  const { generationRequest } = require('../lib/native-studio');
+  const video = { engine: 'ltx25', prompt: '', refImages: ['first.png'], autoMotionPrompt: true, width: 1280, height: 768 };
+  assert.throws(() => generationRequest(video), { code: 'native_prompt_setup' });
+  assert.equal(generationRequest(video, { localPromptAi: true }).autoMotionPrompt, true, 'Auto Motion can use the built-in encoder');
+  assert.throws(() => generationRequest({ engine: 'ltx25', prompt: 'x', enhance: true, width: 1280, height: 768 }, { localPromptAi: true }), /Enhance/);
 });
