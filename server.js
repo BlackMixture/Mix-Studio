@@ -437,6 +437,10 @@ const { createAppLicensing, readLicenseConfig } = require('./lib/app-license');
 const { requiresLicense } = require('./lib/app-license-token');
 const appLicensing = createAppLicensing({ config: readLicenseConfig(ROOT), storageDir: DATA });
 setInterval(() => { appLicensing.refreshIfDue().catch(() => {}); }, 15 * 60 * 1000).unref();
+const { createSupporterAccess, readSupporterConfig } = require('./lib/supporter-access');
+const supporterAccess = createSupporterAccess({ config: readSupporterConfig(ROOT), storageDir: DATA });
+setInterval(() => { supporterAccess.refreshIfDue().catch(() => {}); }, 60 * 60 * 1000).unref();
+setTimeout(() => { supporterAccess.refreshIfDue().catch(() => {}); }, 20 * 1000).unref();
 const UPDATE_CHANNEL_FILE = path.join(DATA, 'update-channel.json');
 const savedUpdateChannel = loadJson(UPDATE_CHANNEL_FILE, {}).channel;
 let appReleaseChannel = process.env.MIXBOX_RELEASE_CHANNEL || savedUpdateChannel || RUNTIME.update.releaseChannel || 'stable';
@@ -7691,6 +7695,43 @@ async function handleApiRequest(req, res, url) {
     req.resume();
     return json(res, 402, { error: 'Choose a Mix Studio license to keep generating. Your library and downloads are still available.',
       code: 'license_required', license: appLicensing.status(profile.id === db.profiles[0]?.id) });
+  }
+
+  // Supporter access unlocks optional extras. It never gates core generation,
+  // and with no exclusive features configured it gates nothing at all.
+  if (route === '/api/supporter' || route.startsWith('/api/supporter/')) {
+    res.setHeader('Cache-Control', 'no-store');
+    const requestError = require('./lib/app-license-request').licenseRequestError(req, {
+      mobileUrl: desktopMobile?.status()?.url || '', ownerHasPin: !!db.profiles[0]?.pinHash, loopback: isLoopbackRequest(req),
+    });
+    if (requestError) { req.resume(); return json(res, 403, { ...requestError, code: 'supporter_origin', error: 'Open Supporter access from Mix Studio settings.' }); }
+    const owner = profile.id === db.profiles[0]?.id;
+    if (route === '/api/supporter' && req.method === 'GET') return json(res, 200, supporterAccess.status(owner));
+    if (!owner) return json(res, 403, { error: 'Only the owner can manage supporter access on this computer.', code: 'supporter_owner' });
+    try {
+      if (req.method !== 'POST') return json(res, 404, { error: 'Supporter action not found.' });
+      const body = await readJsonBody(req);
+      if (!body || typeof body !== 'object' || Array.isArray(body)) return json(res, 400, { error: 'Send a JSON supporter request.' });
+      const actions = {
+        '/api/supporter/key': () => supporterAccess.redeemKey(body.key),
+        '/api/supporter/patreon/start': () => supporterAccess.startPatreon(),
+        '/api/supporter/patreon/claim': () => supporterAccess.claimPatreon(),
+        '/api/supporter/patreon/cancel': () => supporterAccess.cancelPatreon(),
+        '/api/supporter/refresh': () => supporterAccess.refreshIfDue({ force: true }),
+        '/api/supporter/sign-out': () => supporterAccess.signOut(),
+      };
+      if (!Object.hasOwn(actions, route)) return json(res, 404, { error: 'Supporter action not found.' });
+      return json(res, 200, await actions[route]());
+    } catch (error) {
+      return json(res, error.code === 'supporter_offline' ? 503 : ['supporter_busy', 'patreon_pending'].includes(error.code) ? 409 : 400,
+        { error: error.message, code: error.code || 'supporter_service' });
+    }
+  }
+  const lockedSupporterFeature = supporterAccess.lockedFeatureForRoute(req.method, route);
+  if (lockedSupporterFeature) {
+    req.resume();
+    return json(res, 403, { error: lockedSupporterFeature.label + ' is a supporter feature. Unlock it in Settings with a supporter key or your Patreon account.',
+      code: 'supporter_required', feature: lockedSupporterFeature.id, supporter: supporterAccess.status(profile.id === db.profiles[0]?.id) });
   }
 
   // A face-picker fetch may finish after another tab switches the signed cookie.
