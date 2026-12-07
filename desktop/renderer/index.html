@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'">
+  <title>Mix Studio</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="vendor/qrcodegen.js" defer></script>
+  <script src="phone-qr.js" defer></script>
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <header class="masthead"><div class="brand"><img src="icon.png" width="32" height="32" alt=""><span>Mix Studio</span></div><span class="version" id="version">Desktop</span></header>
+  <main>
+    <div class="intro"><span class="eyebrow" id="eyebrow">DESKTOP SETUP</span><h1 id="title">Set up Mix Studio</h1><p id="subtitle">Generate and edit images and video on your computer.</p></div>
+    <section class="setup-card" aria-label="Studio setup">
+      <fieldset class="mode-picker" id="modePicker"><legend class="sr-only">Generation setup</legend>
+        <label class="mode-option"><input type="radio" name="mode" value="native" checked><span class="option-copy"><span class="option-title">Mix Studio <span class="badge">Preview</span></span><span class="option-description">Image generation, editing, video, and upscaling.</span></span><span class="radio-mark" aria-hidden="true"></span></label>
+        <label class="mode-option"><input type="radio" name="mode" value="managed"><span class="option-copy"><span class="option-title">ComfyUI compatibility</span><span class="option-description">Install ComfyUI and the tools for existing workflows.</span></span><span class="radio-mark" aria-hidden="true"></span></label>
+        <label class="mode-option"><input type="radio" name="mode" value="existing"><span class="option-copy"><span class="option-title">Use an existing setup</span><span class="option-description">Connect your ComfyUI installation or server.</span></span><span class="radio-mark" aria-hidden="true"></span></label>
+      </fieldset>
+      <button id="changeEngine" class="text-button" type="button" hidden>Change generation setup</button>
+      <div id="managedContent" class="setup-content">
+        <div class="section-heading"><h2>Generation setup</h2><span class="status-tag" id="runtimeTag">Not installed</span></div>
+        <p id="runtimeDescription">Add your models and choose how to generate.</p>
+        <p class="fine-print" id="downloadSize"></p>
+        <button class="secondary full-width" id="updateEngine" type="button" hidden>Update generation tools</button>
+      </div>
+      <div id="existingContent" class="setup-content" hidden>
+        <button class="secondary full-width" id="browseExisting" type="button">Choose ComfyUI folder <span aria-hidden="true">↗</span></button>
+        <details id="remoteDetails"><summary>Connect to a server</summary><form id="remoteForm"><label for="serverUrl">ComfyUI address</label><div class="input-row"><input id="serverUrl" type="url" placeholder="http://127.0.0.1:8188" autocomplete="off" spellcheck="false" required><button class="secondary" type="submit">Connect</button></div></form></details>
+      </div>
+      <div class="storage-row" id="storageRow"><div><span class="small-label">MODELS & LIBRARY</span><p id="storagePath" class="path">Choosing your storage…</p></div><button class="text-button" id="chooseStorage" type="button">Change</button></div>
+      <div id="progressRegion" class="progress-region" hidden><div class="progress-heading"><span id="progressLabel">Preparing setup…</span><span id="progressValue"></span></div><progress id="progress" max="100" aria-label="Generation setup progress"></progress><p id="progressDetail" class="fine-print"></p></div>
+      <div id="message" class="message" role="status" aria-live="polite" hidden></div>
+      <div class="action-row"><button id="primary" class="primary" type="button" disabled>Loading… <span aria-hidden="true">→</span></button><button id="cancel" class="text-button" type="button" hidden>Pause download</button></div>
+      <p class="action-note" id="actionNote" hidden></p>
+    </section>
+    <section class="model-library" id="modelLibrary" aria-label="Model library">
+      <div class="section-heading"><h2>Your models</h2><button id="rescanModels" class="text-button" type="button">Rescan</button></div>
+      <p class="fine-print">Use models from any folder or drive. Files stay in place, including models from an existing ComfyUI setup.</p>
+      <div class="model-actions"><button id="browseModelFolders" class="secondary" type="button">Add folders</button><button id="browseModelFiles" class="secondary" type="button">Add model files</button></div>
+      <p id="modelSummary" class="fine-print" role="status" aria-live="polite">Add your model locations to get started.</p>
+      <div id="modelLocations" class="model-locations"></div>
+      <div class="download-location"><div><span class="small-label">NEW MODEL DOWNLOADS</span><p id="modelDownloadPath" class="path"></p></div><button id="chooseModelDownloadDir" class="text-button" type="button">Change</button></div>
+      <details id="modelWarnings" hidden><summary id="modelWarningsSummary">Scan details</summary><ul id="modelWarningList"></ul></details>
+      
+    </section>
+    <section class="mobile-access" aria-label="Phone access"><span class="small-label">ON YOUR PHONE</span><p id="mobileMessage" class="fine-print">Open Studio to enable access over Tailscale.</p><canvas id="mobileQr" class="phone-qr" hidden role="img" aria-label="Scan with your phone camera to install or connect Mix Studio"></canvas><div id="mobileConnection" hidden><input id="mobileUrl" type="text" readonly aria-label="Tailscale address"><button id="copyMobile" class="text-button" type="button">Copy address</button></div><p class="fine-print">Connect both devices to Tailscale, then scan to install or open the Android app. Choose Connect on your phone and sign in to the same profile.</p><p class="fine-print">Your Library stays in sync. Models stay on this computer and are never downloaded to your phone.</p></section>
+    <section class="updates" aria-label="Application updates"><div class="update-heading"><span class="small-label">APPLICATION UPDATES</span><button id="checkUpdates" class="text-button" type="button">Check for updates</button></div><p id="updateMessage" class="fine-print"></p><progress id="updateProgress" max="100" aria-label="Application update download" hidden></progress><button id="updateAction" class="secondary" type="button" hidden>Download update</button></section>
+  </main>
+</body>
+</html>

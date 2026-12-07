@@ -1,0 +1,33 @@
+{
+  "project": "alisson-anjos/ComfyUI-BFSNodes",
+  "revision": "298789326291aa514e710461c1d8e4ff77882f64",
+  "license": "GPL-3.0",
+  "sourceUrl": "https://github.com/alisson-anjos/ComfyUI-BFSNodes/blob/298789326291aa514e710461c1d8e4ff77882f64/ltx_identity_overlap.py",
+  "sourceSha256": "606606a305be5e664941a49b0f780f02ceeaa9593c65c8420c60043f7f1917ec",
+  "sourceFunctions": [
+    "_rotate_ref_freqs",
+    "_install_patches"
+  ],
+  "changes": [
+    "Retain single-reference overlap functions only",
+    "Replace diagnostic console output with a no-op",
+    "Wrap owned model methods in cancellation guards and restore every method/attribute in finally",
+    "No ArcFace/projector/application dependencies or downloads",
+    "Preserve original split-RoPE phase through explicit packed-matrix unpack/repack for pinned core #15056; reject unsupported packed interleaved layouts"
+  ],
+  "coreOracle": {
+    "revision": "d80736d2aa63d318bbe60417e75dd1d49d532eaf",
+    "sourceFunctions": [
+      "CompressedTimestep",
+      "common_upscale"
+    ],
+    "sha256": "deda790df05045ee4bebcaaa2fb711d1fafc9273998ddbe30d39c70766cd28de"
+  },
+  "ropeOracle": {
+    "currentRevision": "d80736d2aa63d318bbe60417e75dd1d49d532eaf",
+    "currentModelSha256": "61e18e08ea83cc098973d7e957ae9088f95a34e600ae27b2c4b36ab587de6b69",
+    "priorRevision": "cd77c551d6c7efa46a8ba514fd6f4e04aac76b4d",
+    "priorModelSha256": "edcdab6083e4e2b4c7c1ff51323174ba0308b7626895e5874238ca09c0bd5f43",
+    "oracleSha256": "369b39af990885698a0d9a79641170f01d5d7bfe672f77ec2f620702034a23f5"
+  }
+}

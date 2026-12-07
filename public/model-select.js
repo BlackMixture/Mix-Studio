@@ -38,15 +38,21 @@
     function sync() {
       value.textContent = select.selectedOptions[0]?.textContent || '';
       trigger.disabled = select.disabled;
-      for (const button of options) button.setAttribute('aria-selected', String(button.dataset.value === select.value));
+      for (const button of options) {
+        button.setAttribute('aria-selected', String(button.dataset.value === select.value));
+        const option = [...select.options].find((entry) => entry.value === button.dataset.value);
+        if (option) button.textContent = option.textContent;
+      }
     }
     function close(focus = false) {
-      root.classList.remove('open'); trigger.setAttribute('aria-expanded', 'false'); menu.inert = true;
+      root.classList.remove('open'); trigger.setAttribute('aria-expanded', 'false'); menu.inert = true; menu.style.visibility = '';
       if (focus) trigger.focus({ preventScroll: true });
     }
     function open() {
       if (select.disabled) return;
-      sync(); root.classList.add('open'); trigger.setAttribute('aria-expanded', 'true'); menu.inert = false;
+      sync(); root.classList.add('open'); trigger.setAttribute('aria-expanded', 'true'); menu.inert = false; menu.style.visibility = 'visible';
+      // Flush the visibility change before moving keyboard focus into the menu.
+      menu.getBoundingClientRect();
       (options.find(b => b.dataset.value === select.value) || options[0])?.focus();
     }
     trigger.addEventListener('click', () => root.classList.contains('open') ? close() : open());

@@ -1,0 +1,38 @@
+{
+  "schemaVersion": 1,
+  "id": "comfyui-v0.42.1-cu130-mingit-2.56.0.2",
+  "version": "0.42.1",
+  "platform": "win32",
+  "arch": "x64",
+  "label": "ComfyUI 0.42.1 · CUDA 13.0 · Python 3.13",
+  "variant": "cu130",
+  "compatibility": "Windows x64 with an NVIDIA RTX 50-series or newer GPU. CUDA 13 requires an up-to-date NVIDIA driver. Setup validates a CUDA operation before activation.",
+  "minimumFreeBytes": 21474836480,
+  "source": "https://github.com/Comfy-Org/ComfyUI/releases/tag/v0.42.1",
+  "verifiedAt": "2026-10-21",
+  "comfyDirectory": "comfy/ComfyUI_windows_portable/ComfyUI",
+  "pythonExecutable": "comfy/ComfyUI_windows_portable/python_embeded/python.exe",
+  "gitExecutable": "git/cmd/git.exe",
+  "assets": [
+    {
+      "id": "comfy",
+      "label": "Generation environment",
+      "file": "ComfyUI_windows_portable_nvidia.7z",
+      "url": "https://github.com/Comfy-Org/ComfyUI/releases/download/v0.42.1/ComfyUI_windows_portable_nvidia.7z",
+      "sha256": "496afd18790ec685d99ebba2edf200d7371a29fbdd3a992bb0f4f52f244a6874",
+      "bytes": 2018444114,
+      "destination": "comfy",
+      "requiredFiles": ["ComfyUI_windows_portable/ComfyUI/main.py", "ComfyUI_windows_portable/ComfyUI/requirements.txt", "ComfyUI_windows_portable/python_embeded/python.exe"]
+    },
+    {
+      "id": "git",
+      "label": "Workflow installation tools",
+      "file": "MinGit-2.56.0.2-64-bit.zip",
+      "url": "https://github.com/git-for-windows/git/releases/download/v2.56.0.windows.2/MinGit-2.56.0.2-64-bit.zip",
+      "sha256": "da35e72aa21c005a5a0d298cfbae110bc1609a815730ea0dde84b01a1b3cd3be",
+      "bytes": 39806486,
+      "destination": "git",
+      "requiredFiles": ["cmd/git.exe"]
+    }
+  ]
+}

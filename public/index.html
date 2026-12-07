@@ -15,6 +15,10 @@
 <link rel="icon" href="/app-icon-192.png" type="image/png" sizes="192x192" />
 <link rel="apple-touch-icon" href="/apple-touch-icon.png" sizes="180x180" />
 <link rel="stylesheet" href="/style.css" />
+<link rel="stylesheet" href="/native-models.css" />
+<link rel="stylesheet" href="/desktop-settings.css" />
+<link rel="stylesheet" href="/native-performance.css" />
+<link rel="stylesheet" href="/app-license.css" />
 <link rel="stylesheet" href="/splat-workspace.css">
 </head>
 <body>
@@ -95,15 +99,7 @@
         </button>
       </nav>
       <section class="app-drawer-settings" aria-labelledby="appDrawerControlsTitle">
-        <h3 id="appDrawerControlsTitle">Local controls</h3>
-        <button class="app-drawer-action" id="updatesBtn" type="button" hidden>
-          <span class="app-drawer-action-icon" aria-hidden="true">
-            <svg viewBox="0 0 24 24" width="18" height="18"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M18 9a6 6 0 0 0-12 0c0 7-3 7-3 7h18s-3 0-3-7M10 20h4"/></svg>
-          </span>
-          <span class="app-drawer-label">Updates</span>
-          <small id="updatesDrawerStatus">Checking official releases…</small>
-          <span class="updates-unread-dot" id="updatesUnreadDot" aria-label="New update" hidden></span>
-        </button>
+        <h3 id="appDrawerControlsTitle">Workspace</h3>
         <button class="app-drawer-action" id="workspacesBtn" type="button">
           <span class="app-drawer-action-icon" aria-hidden="true">
             <svg viewBox="0 0 24 24" width="18" height="18"><path fill="currentColor" d="M4 4h7v7H4V4Zm9 0h7v7h-7V4ZM4 13h7v7H4v-7Zm9 0h7v7h-7v-7ZM6 6v3h3V6H6Zm9 0v3h3V6h-3ZM6 15v3h3v-3H6Zm9 0v3h3v-3h-3Z"/></svg>
@@ -118,33 +114,6 @@
           </span>
           <span class="app-drawer-label">Full screen</span>
           <small>Hide browser controls</small>
-        </button>
-        <button class="app-drawer-action" id="installAppBtn" type="button" hidden aria-hidden="true">
-          <span class="app-drawer-action-icon" aria-hidden="true">
-            <svg viewBox="0 0 24 24" width="18" height="18"><path fill="currentColor" d="M11 3h2v10.2l3.6-3.6 1.4 1.4-6 6-6-6 1.4-1.4 3.6 3.6V3ZM5 19h14v2H5v-2Z"/></svg>
-          </span>
-          <span class="app-drawer-label">Install Mix Studio</span>
-          <small>Add to this device</small>
-        </button>
-        <button class="app-drawer-action" id="appUpdateBtn" type="button" disabled>
-          <span class="app-drawer-action-icon" aria-hidden="true">
-            <svg viewBox="0 0 24 24" width="18" height="18"><path fill="currentColor" d="M12 5a7 7 0 0 1 6.3 4H16l3.3 3.3L22.6 9h-2.2A9 9 0 0 0 4 8.2L5.7 9A7 7 0 0 1 12 5Zm-7.3 6.7L1.4 15h2.2A9 9 0 0 0 20 15.8l-1.7-.8A7 7 0 0 1 5.7 15H8l-3.3-3.3Z"/></svg>
-          </span>
-          <span class="app-drawer-label">Update app</span>
-          <small id="appVersionLabel">Loading version…</small>
-        </button>
-        <div class="app-update-status" id="appUpdateStatus" role="status" aria-live="polite">
-          Pulls the latest version and restarts only when needed.
-        </div>
-        <button class="app-drawer-action" id="appRestartBtn" type="button" disabled>
-          <span class="app-drawer-action-icon" aria-hidden="true">
-            <svg viewBox="0 0 24 24" width="18" height="18">
-              <path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M21 12a9 9 0 1 1-2.64-6.36L21 8" />
-              <path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M21 3v5h-5" />
-            </svg>
-          </span>
-          <span class="app-drawer-label">Restart app</span>
-          <small>Idle queue only</small>
         </button>
         <button class="app-drawer-action" id="settingsBtn" type="button">
           <span class="app-drawer-action-icon" aria-hidden="true">
@@ -692,6 +661,8 @@
       </div>
       <div class="edit-upscale-body" id="editUpscaleBody" aria-hidden="true" inert>
         <div class="edit-upscale-body-inner">
+          <div class="edit-upscale-row" id="editUpscaleNativeMethodRow" hidden><span>Method</span><div class="chip-row" id="editUpscaleNativeMethod" role="group" aria-label="Finish upscale method"><button class="chip active" type="button" data-method="seedvr2" aria-pressed="true">SeedVR2</button><button class="chip" type="button" data-method="neural" aria-pressed="false">Choose model</button><button class="chip" type="button" data-method="lanczos" aria-pressed="false">Resize</button></div></div>
+          <div class="edit-upscale-row" id="editUpscaleNativeScaleRow" hidden><span>Scale</span><div class="chip-row" id="editUpscaleNativeScale" role="group" aria-label="Finish upscale scale"><button class="chip" type="button" data-scale="1.5" aria-pressed="false">1.5×</button><button class="chip active" type="button" data-scale="2" aria-pressed="true">2×</button><button class="chip" type="button" data-scale="3" aria-pressed="false">3×</button><button class="chip" type="button" data-scale="4" aria-pressed="false">4×</button></div></div>
           <div class="edit-upscale-row"><span>Target</span><div class="chip-row" id="editUpscaleResolution"><button class="chip" type="button" data-resolution="1440">1440p</button><button class="chip active" type="button" data-resolution="2160">2160p</button><button class="chip" type="button" data-resolution="3840">4K</button></div></div>
           <div class="edit-upscale-row"><span>Detail</span><div class="chip-row" id="editUpscaleProfile"><button class="chip active" type="button" data-profile="sharp">Sharp</button><button class="chip" type="button" data-profile="balanced">Balanced</button></div></div>
           <div class="edit-upscale-row"><span>Texture</span><div class="chip-row" id="editUpscaleNoise"><button class="chip" type="button" data-noise="off">Off</button><button class="chip active" type="button" data-noise="low">Low</button><button class="chip" type="button" data-noise="medium">Medium</button></div></div>
@@ -717,6 +688,7 @@
         <div class="model-order-hint" id="videoModelOrderHint">Hold models to reorder · first is default</div>
         <div class="chip-row video-choice-grid" id="vidEngineRow" aria-label="Video model" aria-describedby="videoModelOrderHint">
           <button class="chip active" data-engine="ltx" data-feature-engine="video.ltx" data-task-label="Cinematic Video" data-model-label="LTX 2.3"><b>LTX 2.3</b><small>Cinematic Video</small></button>
+          <button class="chip" data-engine="ltx_faceid" data-feature-engine="video.ltxFaceId" data-task-label="Character Performance" data-model-label="LTX Face ID" hidden><b>LTX Face ID</b><small>Face reference + voice</small></button>
           <button class="chip" data-engine="ltx25" data-feature-engine="video.ltx25" data-task-label="Next-gen Cinematic Video" data-model-label="LTX 2.5"><b>LTX 2.5</b><small>Next-gen Cinematic Video</small></button>
           <button class="chip" data-engine="h3" data-feature-engine="video.h3" data-task-label="Omni Video" data-model-label="MiniMax H3"><b>MiniMax H3</b><small>Omni Video + Audio</small></button>
           <button class="chip video-model-option" id="directorModelOption" type="button" data-director-entry data-feature-engine="video.ltx" aria-label="Open LTX Director for directed sequences"><b>LTX Director</b><small>Directed Sequences</small></button>
@@ -1219,7 +1191,7 @@
       <div class="video-options-body-inner">
         <div class="video-number-setting video-duration-primary" id="vidDurationField">
           <div class="video-duration-heading">
-            <span><b>Duration</b><small id="vidDurationHint" hidden></small></span>
+            <span><b>Duration</b><small id="vidDurationHint">Drag up for 0.1s precision</small></span>
             <label class="duration-slider-value" for="vidDurManual" title="Enter duration">
               <input id="vidDurManual" type="number" min="1" max="20" step="0.1" value="5" inputmode="decimal" aria-label="Enter video duration in seconds" />
               <span aria-hidden="true">s</span>
@@ -1233,7 +1205,7 @@
                 <span class="duration-slider-ticks" id="vidDurTicks"></span>
               </div>
               <span class="duration-slider-thumb" aria-hidden="true"></span>
-              <input id="vidDur" type="range" min="1" max="20" step="0.1" value="5" aria-label="Video duration in seconds" />
+              <input id="vidDur" type="range" min="1" max="20" step="0.1" value="5" aria-label="Video duration in seconds" aria-describedby="vidDurationHint" title="Drag up for precision, down for full range. Shift + arrow adjusts by 0.1s." />
             </div>
             <div class="duration-slider-scale" aria-hidden="true"><span id="vidDurMin">1s</span><span id="vidDurMax">20s</span></div>
           </div>
@@ -1300,6 +1272,19 @@
         <div class="chip-row video-output-row">
           <button class="chip" id="vid4k">RTX 4K pass</button>
         </div>
+        <details class="video-finishing" id="vidFinishing">
+          <summary>After generation <span id="vidFinishingSummary">Off</span></summary>
+          <label><input type="checkbox" id="vidFinishAlpha" /><span><b>Alpha matte</b><small>Create a foreground mask</small></span></label>
+      <div class="alpha-model-choice" id="vidAlphaModelChoice" hidden>
+        <span class="alpha-model-options" role="group" aria-label="Alpha model precision">
+          <button type="button" data-alpha-model-mode="configured" aria-pressed="true">Configured models</button>
+          <button type="button" data-alpha-model-mode="int8" aria-pressed="false">INT8 models <small>Preview</small></button>
+        </span>
+        <p class="settings-note">INT8 uses separate model files. Results may differ.</p>
+      </div>
+          <label><input type="checkbox" id="vidFinishRtx" /><span><b>RTX upscale</b><small id="vidFinishRtxHint">Upscale the original video 2×</small></span></label>
+          <p id="vidFinishingNote" class="settings-note" role="status"></p>
+        </details>
       </div>
     </div>
   </section>
@@ -1348,6 +1333,7 @@
       <span class="krea-model-switch-copy"><b id="qwen21QualityLabel">Balance</b><small id="qwen21QualitySummary">Qwen 2.1 · faster</small></span>
       <span class="switch" aria-hidden="true"><i></i></span>
     </button>
+    <p id="qwen21NativeTransparencyNote" class="external-llm-field-note" hidden>Transparent PNG output is preserved. Automatic upscaling is unavailable for this model.</p>
     <p class="external-llm-field-note">Qwen Research License · research and evaluation only. <a href="https://huggingface.co/Qwen/Qwen-Image-2.1/blob/main/LICENSE" target="_blank" rel="noopener">License details</a></p>
   </section>
 
@@ -1710,13 +1696,36 @@
     <button class="icon-btn" id="lbClose" type="button" aria-label="Close preview">✕</button>
   </div>
   <div class="lightbox-img-wrap">
+    <div class="lightbox-media-layer" id="lbMediaLayer">
     <img id="lbImg" alt="" role="button" tabindex="0" aria-label="Return to Create view. Image zoom 100 percent" aria-keyshortcuts="Enter Space + - 0 Shift+ArrowLeft Shift+ArrowRight Shift+ArrowUp Shift+ArrowDown" title="Scroll or pinch to zoom · drag or two-finger scroll to pan · click to return to Create" draggable="false" />
     <video id="lbVideo" controls playsinline loop hidden></video>
+    <canvas id="lbAlphaCanvas" aria-label="Video with alpha matte preview" hidden></canvas>
     <iframe id="splatLibraryViewerFrame" title="Interactive 3D scene" hidden></iframe>
     <img class="lightbox-reference-preview" id="lbReferenceImg" alt="Reference image preview" hidden />
+    </div>
     <img class="lightbox-swipe-preview" id="lbSwipePreview" alt="" aria-hidden="true" hidden />
     <div class="like-burst" id="lightboxLikeBurst" aria-hidden="true"></div>
     <button class="lb-float-btn" id="lbCompareBtn" hidden>⇋ Compare</button>
+  </div>
+  <div class="alpha-preview-panel" id="lbAlphaPanel" hidden>
+    <div class="alpha-preview-selector">
+      <button class="chip" type="button" data-alpha-select aria-haspopup="menu" aria-expanded="false" aria-controls="lbAlphaMenu">Cutout · Checkerboard</button>
+      <button class="chip" type="button" id="lbAlphaSave" hidden>Save transparent video</button>
+      <div class="alpha-preview-menu" id="lbAlphaMenu" data-alpha-menu role="menu" aria-label="Alpha preview background" hidden>
+        <button type="button" role="menuitemradio" data-alpha-mode="checker" aria-checked="true">Cutout · Checkerboard</button>
+        <button type="button" role="menuitemradio" data-alpha-mode="black" aria-checked="false">Cutout · Black</button>
+        <button type="button" role="menuitemradio" data-alpha-mode="white" aria-checked="false">Cutout · White</button>
+        <button type="button" role="menuitemradio" data-alpha-mode="matte" aria-checked="false">Alpha matte</button>
+        <button type="button" role="menuitemradio" data-alpha-mode="original" aria-checked="false">Original</button>
+      </div>
+    </div>
+    <div class="alpha-preview-transport">
+      <button class="chip" type="button" data-alpha-play aria-label="Play video"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="m8 5 11 7-11 7Z" fill="currentColor"/></svg></button>
+      <input type="range" data-alpha-seek min="0" max="0" step="0.01" value="0" aria-label="Video playback position" />
+      <output data-alpha-time>0.0 / 0.0s</output>
+      <button class="chip" type="button" data-alpha-mute aria-label="Mute video" aria-pressed="false"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m11 5-6 4H2v6h3l6 4ZM15 8a6 6 0 0 1 0 8"/></svg></button>
+      <button class="chip" type="button" data-alpha-fullscreen aria-label="Full screen" hidden></button>
+    </div>
   </div>
   <div class="chip-row lb-media" id="lbMedia"></div>
   <div class="lightbox-meta-panel" id="lbMetaPanel">
@@ -2104,7 +2113,11 @@
     <div class="chip-row" id="upEngineChips">
       <button class="chip active" data-engine="seedvr2">SeedVR2</button>
       <button class="chip" data-engine="ultimate">Ultimate SD</button>
+      <button class="chip" data-engine="neural" data-native-upscale hidden>Choose model</button>
+      <button class="chip" data-engine="lanczos" data-native-upscale hidden>Resize</button>
     </div>
+    <p class="upscale-model-name" id="upModelName" hidden></p>
+    <div class="field" id="upSeedField" hidden><label for="upSeedInput">Seed</label><input id="upSeedInput" type="number" min="0" max="9007199254740991" step="1" placeholder="Random" /></div>
     <div class="field" id="upModeField"><label>Mode</label></div>
     <div class="chip-row" id="upModeChips">
       <button class="chip active" data-mode="resolution">Target</button>
@@ -2123,6 +2136,7 @@
       <button class="chip" data-scale="3">3×</button>
       <button class="chip" data-scale="4">4×</button>
     </div>
+    <p class="upscale-model-name" id="upOutputSize" aria-live="polite" hidden></p>
     <div class="field" id="upProfileField"><label>Detail profile</label></div>
     <div class="chip-row" id="upProfileChips">
       <button class="chip active" data-profile="sharp">Sharp</button>
@@ -2331,6 +2345,13 @@
 <div class="sheet centered-dialog-sheet queue-dialog-sheet" id="queueSheet">
   <div class="sheet-panel">
     <h3 class="sheet-title">Queue <button data-close type="button" aria-label="Close queue">✕</button></h3>
+    <details class="queue-hardware" id="queueHardware">
+      <summary aria-label="Hardware usage and details">
+        <span class="queue-hardware-heading"><b>Hardware</b><span data-hardware-status>Waiting for sample</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></span>
+        <span class="queue-hardware-summary" data-hardware-summary></span>
+      </summary>
+      <div class="queue-hardware-details" data-hardware-details></div>
+    </details>
     <div class="queue-tabs" id="queueTabs" role="tablist" aria-label="Queue sections" hidden>
       <span class="queue-tabs-indicator" aria-hidden="true"></span>
       <button class="active" id="queueJobsTab" type="button" role="tab" aria-selected="true" data-queue-view="jobs"><span class="queue-tab-label">Jobs</span><span class="queue-tab-count" id="queueJobsCount">0</span></button>
@@ -2421,7 +2442,37 @@
       <button class="chip" id="anim4k">RTX 4K pass</button>
       <button class="chip" id="animQuality" hidden>Full quality · 20 steps</button>
     </div>
+    <details class="video-finishing" id="animFinishing">
+      <summary>After generation <span id="animFinishingSummary">Off</span></summary>
+      <label><input type="checkbox" id="animFinishAlpha" /><span><b>Alpha matte</b><small>Create a foreground mask</small></span></label>
+      <div class="alpha-model-choice" id="animAlphaModelChoice" hidden>
+        <span class="alpha-model-options" role="group" aria-label="Alpha model precision">
+          <button type="button" data-alpha-model-mode="configured" aria-pressed="true">Configured models</button>
+          <button type="button" data-alpha-model-mode="int8" aria-pressed="false">INT8 models <small>Preview</small></button>
+        </span>
+        <p class="settings-note">INT8 uses separate model files. Results may differ.</p>
+      </div>
+      <label><input type="checkbox" id="animFinishRtx" /><span><b>RTX upscale</b><small id="animFinishRtxHint">Upscale the original video 2×</small></span></label>
+      <p id="animFinishingNote" class="settings-note" role="status"></p>
+    </details>
     <button class="sheet-cta" id="animateGo">Generate Video</button>
+  </div>
+</div>
+
+<!-- native Alpha processing uses an explicit model choice -->
+<div class="sheet" id="alphaProcessSheet">
+  <div class="sheet-panel alpha-process-panel" role="dialog" aria-modal="true" aria-labelledby="alphaProcessTitle">
+    <h3 class="sheet-title"><span id="alphaProcessTitle">Alpha matte</span><button data-close aria-label="Close Alpha matte">✕</button></h3>
+    <p class="settings-note">Create a foreground mask. Your source video stays unchanged.</p>
+    <div class="alpha-model-choice" id="processAlphaModelChoice">
+      <span class="alpha-model-options" role="group" aria-label="Alpha model precision">
+        <button type="button" data-alpha-model-mode="configured" aria-pressed="true">Configured models</button>
+        <button type="button" data-alpha-model-mode="int8" aria-pressed="false">INT8 models <small>Preview</small></button>
+      </span>
+      <p class="settings-note">INT8 uses separate model files. Results may differ.</p>
+    </div>
+    <p class="settings-note" id="alphaProcessStatus" role="status"></p>
+    <button class="sheet-cta" id="alphaProcessGo" type="button">Create alpha matte</button>
   </div>
 </div>
 
@@ -2642,6 +2693,61 @@
 </div>
 
 <!-- settings sheet -->
+<div class="sheet" id="nativeModelsSheet">
+  <div class="sheet-panel native-models-panel" role="dialog" aria-modal="true" aria-labelledby="nativeModelsTitle" tabindex="-1">
+    <h3 class="sheet-title" id="nativeModelsTitle">Models &amp; storage<button type="button" data-native-close aria-label="Close models and storage">✕</button></h3>
+    <p class="settings-note">Use your existing model folders and files, including ComfyUI models. Files stay where they are.</p>
+    <div class="native-model-actions"><button id="nativeModelBrowse" type="button" class="action-btn" hidden>Browse computer</button><button id="nativeModelRescan" type="button" class="action-btn">Rescan</button><span id="nativeModelStatus" class="settings-note" role="status"></span></div>
+    <section id="nativeModelLocations" aria-label="Model locations">
+      <div id="nativeModelRoots"></div><div id="nativeModelFiles"></div>
+      <p id="nativeModelDownloadDir" class="settings-note native-model-path"></p>
+      <div class="native-model-actions"><button id="nativeModelAddFolder" class="action-btn" type="button">Add model folder</button><button id="nativeModelAddFile" class="action-btn" type="button">Add model files</button><button id="nativeModelDownloadFolder" class="action-btn" type="button">Choose download folder</button></div>
+      <details class="settings-group" id="nativeModelManualPath"><summary>Enter a path manually</summary><div class="settings-model-body">
+        <div class="field"><label for="nativeModelPath">Path on the generation computer</label><input id="nativeModelPath" type="text" autocomplete="off" spellcheck="false" placeholder="D:\Models" /></div>
+        <div class="native-model-actions"><button id="nativeModelManualAddFolder" class="action-btn" type="button">Add folder path</button><button id="nativeModelManualAddFile" class="action-btn" type="button">Add file path</button><button id="nativeModelManualDownloadFolder" class="action-btn" type="button">Use download path</button></div>
+      </div></details>
+    </section>
+    <section id="nativeModelPlan" aria-label="Review missing model downloads" hidden>
+      <h4 id="nativeModelPlanTitle" tabindex="-1">Review downloads</h4><p id="nativeModelPlanSummary" class="settings-note" role="status" aria-live="polite"></p>
+        <div id="nativeModelPlanLicenses" class="settings-note" hidden></div><p id="nativeModelPlanCache" class="settings-note" hidden></p><p id="nativeModelPlanLocation" class="settings-note native-model-path"></p>
+      <details id="nativeModelReuse" class="settings-group" hidden><summary id="nativeModelReuseTitle">Existing files</summary><div id="nativeModelPlanReuse"></div></details>
+      <div id="nativeModelPlanFiles"></div><div id="nativeModelPlanBlocks" class="settings-note"></div>
+      <section id="nativeModelUnknownReview" aria-labelledby="nativeModelUnknownTitle" hidden>
+        <h4 id="nativeModelUnknownTitle">Check your unrecognized files</h4>
+        <p id="nativeModelUnknownNote" class="settings-note"></p>
+        <details id="nativeModelUnknownDetails" class="settings-group"><summary id="nativeModelUnknownCount">Unrecognized files</summary><div id="nativeModelUnknownFiles" tabindex="0" role="region" aria-label="Unrecognized model files"></div></details>
+        <div id="nativeModelUnknownRoles" class="native-model-review-actions"></div>
+        <button id="nativeModelUnknownConfirm" type="button" class="action-btn">These files are unrelated · review downloads</button>
+      </section>
+      <div class="native-model-actions"><button id="nativeModelPlanRefresh" type="button" class="action-btn">Check again</button><button id="nativeModelPlanFolder" type="button" class="action-btn">Change download folder</button></div>
+      <button id="nativeModelDownloadStart" type="button" class="sheet-cta" disabled>Download missing models</button>
+    </section>
+    <section id="nativeModelAccess" aria-labelledby="nativeModelAccessTitle" hidden>
+      <h4 id="nativeModelAccessTitle">Model provider access</h4>
+      <p class="settings-note">For restricted models, open the provider page and accept its terms, then use a Hugging Face token with read access. The token stays in memory until Mix Studio closes.</p>
+      <p id="nativeModelAccessStatus" class="settings-note" role="status"></p><div id="nativeModelAccessSources" class="native-model-access-sources"></div>
+      <form id="nativeModelAccessForm" autocomplete="off">
+        <div class="field"><label for="nativeModelAccessToken">Hugging Face read token</label><input id="nativeModelAccessToken" type="password" autocomplete="off" spellcheck="false" maxlength="256" placeholder="hf_…" /></div>
+        <div class="native-model-actions"><button id="nativeModelAccessSave" type="submit" class="action-btn">Use session token</button><button id="nativeModelAccessClear" type="button" class="action-btn" hidden>Clear session token</button><a href="https://huggingface.co/settings/tokens" target="_blank" rel="noopener noreferrer">Get a read token</a></div>
+      </form>
+    </section>
+    <section id="nativeModelDownloadProgress" aria-label="Model download progress" hidden>
+      <p id="nativeModelDownloadLabel" class="settings-note" role="status" aria-live="polite"></p><p id="nativeModelDownloadDetail" class="settings-note"></p>
+      <progress id="nativeModelProgress" max="100" aria-label="Model download progress"></progress>
+      <div class="native-model-actions"><button id="nativeModelDownloadCancel" type="button" class="action-btn">Pause download</button><button id="nativeModelDownloadResume" type="button" class="action-btn" hidden>Review &amp; resume</button></div>
+    </section>
+    <div id="nativeModelRoleRows"></div>
+    <div id="nativeModelWarnings" class="settings-note"></div><p id="nativeModelsError" class="settings-note" role="alert"></p>
+  </div>
+</div>
+<div class="sheet centered-dialog-sheet" id="nativeModelPickerSheet">
+  <div class="sheet-panel native-models-panel" role="dialog" aria-modal="true" aria-labelledby="nativeModelPickerTitle" tabindex="-1">
+    <h3 class="sheet-title"><span id="nativeModelPickerTitle">Choose a model</span><button type="button" data-native-close aria-label="Close model picker">✕</button></h3>
+    <div class="field"><input id="nativeModelSearch" type="search" placeholder="Search available files" aria-label="Search available model files" /></div>
+    <div id="nativeModelChoices" class="native-model-choices"></div>
+  </div>
+</div>
+
 <div class="sheet" id="settingsSheet">
   <div class="sheet-panel settings-panel" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
     <h3 class="sheet-title" id="settingsTitle">
@@ -2739,6 +2845,12 @@
 
         <section class="settings-pane" id="settingsPaneImage" role="tabpanel" aria-labelledby="settingsTabImage" data-settings-pane="image" data-settings-disclosure-group hidden>
           <div class="settings-pane-head"><h4>Image Models</h4><p>Choose a model family to manage its variants and files.</p></div>
+          <button id="settingsNativeModels" class="generation-setup-entry" type="button" hidden>
+            <span class="generation-setup-entry-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 7h7l2 2h9v11H3V7Zm0 0V4h7l2 3h9v2"/></svg></span>
+            <span class="generation-setup-entry-copy"><strong>Models &amp; storage</strong><small>Model files and download locations.</small></span>
+            <span class="generation-setup-entry-status">Manage</span>
+            <svg class="generation-setup-entry-arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+          </button>
           <details class="settings-group settings-model-disclosure" data-settings-model-section="krea2">
             <summary class="settings-model-summary"><span class="settings-model-name">Krea 2</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m8 10 4 4 4-4"/></svg></summary>
             <div class="settings-model-body">
@@ -2799,7 +2911,7 @@
           <details class="settings-group settings-model-disclosure" data-settings-model-section="ltx25">
             <summary class="settings-model-summary"><span class="settings-model-name">LTX 2.5</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m8 10 4 4 4-4"/></svg></summary>
             <div class="settings-model-body">
-            <p class="settings-default-note">Fast uses the distilled INT8 workflow. Quality uses the full BF16 Dev model with native guidance and a distilled high-resolution refinement pass.</p>
+            <p class="settings-default-note">Fast uses less memory. Quality uses the larger BF16 model for finer detail.</p>
             <div class="field"><label>Fast diffusion model</label><input id="setLtx25Unet" type="text" /></div>
             <div class="field"><label>Fast Gemma 4 text encoder</label><input id="setLtx25TextEncoder" type="text" /></div>
             <div class="field"><label>Quality Dev diffusion model</label><input id="setLtx25QualityUnet" type="text" /></div>
@@ -3021,7 +3133,7 @@
               <div class="prompt-ai-mode-panel" data-prompt-ai-mode-panel="local">
                 <div class="field">
                   <label for="setExternalLlmLocalProvider">Local source</label>
-                  <select id="setExternalLlmLocalProvider">
+                  <select id="setExternalLlmLocalProvider" data-model-select>
                     <option value="local">ComfyUI</option>
                     <option value="ollama">Ollama</option>
                     <option value="lmstudio">LM Studio</option>
@@ -3068,6 +3180,7 @@
                     </div>
                   </div>
                 </div>
+                <p class="settings-default-note" id="nativeLocalPromptAiNote" hidden>Other prompt tools need Ollama, LM Studio, or an external provider. Nothing is sent until you use an action or test the connection.</p>
                 <div class="external-llm-provider" data-external-llm-provider="ollama" hidden>
                   <div class="field">
                     <label for="setExternalLlmOllamaUrl">Ollama URL</label>
@@ -3095,7 +3208,7 @@
               <div class="prompt-ai-mode-panel" data-prompt-ai-mode-panel="external" hidden>
                 <div class="field">
                   <label for="setExternalLlmExternalProvider">External provider</label>
-                  <select id="setExternalLlmExternalProvider">
+                  <select id="setExternalLlmExternalProvider" data-model-select>
                     <option value="openai">OpenAI</option>
                     <option value="gemini">Google Gemini</option>
                   </select>
@@ -3216,13 +3329,133 @@
         </section>
 
         <section class="settings-pane" id="settingsPaneSystem" role="tabpanel" aria-labelledby="settingsTabSystem" data-settings-pane="system" data-settings-disclosure-group hidden>
-          <div class="settings-pane-head"><h4>System</h4><p>Setup, connections, runtime, storage, and maintenance.</p></div>
+          <div class="settings-pane-head"><h4>System</h4><p>Connections, storage, and updates.</p></div>
+          <button class="generation-setup-entry settings-local-action" id="settingsLicense" type="button" aria-haspopup="dialog" aria-controls="appLicenseSheet">
+            <span class="generation-setup-entry-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M9 14a5 5 0 1 1 4-8l7 7-3 3-2-2-2 2-3-3"/></svg></span>
+            <span class="generation-setup-entry-copy"><strong>License</strong><small id="settingsLicenseSummary">Plans and activation</small></span>
+            <svg class="generation-setup-entry-arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+          </button>
+          <button class="generation-setup-entry settings-local-action" id="nativeModelsBtn" type="button" hidden>
+            <span class="generation-setup-entry-icon app-drawer-action-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" d="M3 7h7l2 2h9v11H3V7Zm0 0V4h7l2 3h9v2"/></svg></span>
+            <span class="generation-setup-entry-copy"><strong class="app-drawer-label">Models &amp; storage</strong><small>Use files already on your computer</small></span>
+            <svg class="generation-setup-entry-arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+          </button>
+          <details class="settings-group settings-preference-disclosure" id="settingsApplication" data-settings-preference-section="system-application">
+            <summary class="settings-preference-summary"><span class="settings-preference-summary-copy"><strong>Application</strong><small>Installation, updates and restart</small></span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m8 10 4 4 4-4"/></svg></summary>
+            <div class="settings-preference-body">
+              <button class="generation-setup-entry settings-local-action" id="desktopSettingsBtn" type="button" hidden>
+                <span class="generation-setup-entry-icon app-drawer-action-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M4 4h16v12H4zM8 20h8m-4-4v4"/></svg></span>
+                <span class="generation-setup-entry-copy"><strong class="app-drawer-label">Desktop setup &amp; updates</strong><small>Setup, storage &amp; updates</small></span>
+                <svg class="generation-setup-entry-arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+              </button>
+              <button class="generation-setup-entry settings-local-action" id="installAppBtn" type="button" hidden aria-hidden="true">
+                <span class="generation-setup-entry-icon app-drawer-action-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" width="18" height="18"><path fill="currentColor" d="M11 3h2v10.2l3.6-3.6 1.4 1.4-6 6-6-6 1.4-1.4 3.6 3.6V3ZM5 19h14v2H5v-2Z"/></svg>
+                </span>
+                <span class="generation-setup-entry-copy"><strong class="app-drawer-label">Install Mix Studio</strong><small>Add to this device</small></span>
+                <svg class="generation-setup-entry-arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+              </button>
+              <button class="generation-setup-entry settings-local-action" id="updatesBtn" type="button" hidden>
+                <span class="generation-setup-entry-icon app-drawer-action-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" width="18" height="18"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M18 9a6 6 0 0 0-12 0c0 7-3 7-3 7h18s-3 0-3-7M10 20h4"/></svg>
+                </span>
+                <span class="generation-setup-entry-copy"><strong class="app-drawer-label">Updates</strong><small id="updatesDrawerStatus">Checking official releases…</small></span>
+                <span class="updates-unread-dot" id="updatesUnreadDot" aria-label="New update" hidden></span>
+                <svg class="generation-setup-entry-arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+              </button>
+              <button class="generation-setup-entry settings-local-action" id="appUpdateBtn" type="button" disabled>
+                <span class="generation-setup-entry-icon app-drawer-action-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" width="18" height="18"><path fill="currentColor" d="M12 5a7 7 0 0 1 6.3 4H16l3.3 3.3L22.6 9h-2.2A9 9 0 0 0 4 8.2L5.7 9A7 7 0 0 1 12 5Zm-7.3 6.7L1.4 15h2.2A9 9 0 0 0 20 15.8l-1.7-.8A7 7 0 0 1 5.7 15H8l-3.3-3.3Z"/></svg>
+                </span>
+                <span class="generation-setup-entry-copy"><strong class="app-drawer-label">Update app</strong><small id="appVersionLabel">Loading version…</small></span>
+                <svg class="generation-setup-entry-arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+              </button>
+              <div class="app-update-status" id="appUpdateStatus" role="status" aria-live="polite">
+                Pulls the latest version and restarts only when needed.
+              </div>
+              <button class="generation-setup-entry settings-local-action" id="appRestartBtn" type="button" disabled>
+                <span class="generation-setup-entry-icon app-drawer-action-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" width="18" height="18">
+                    <path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M21 12a9 9 0 1 1-2.64-6.36L21 8" />
+                    <path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M21 3v5h-5" />
+                  </svg>
+                </span>
+                <span class="generation-setup-entry-copy"><strong class="app-drawer-label">Restart app</strong><small>Idle queue only</small></span>
+                <svg class="generation-setup-entry-arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+              </button>
+            </div>
+          </details>
+          <details class="settings-group settings-preference-disclosure" id="nativePerformanceSettings" hidden>
+            <summary class="settings-preference-summary"><span class="settings-preference-summary-copy"><strong>GPU memory</strong><small id="nativeMemorySummary">Checking GPU memory…</small></span></summary>
+            <div class="settings-preference-body">
+              <p class="settings-note" id="nativeMemoryStatus" role="status" aria-live="polite"></p>
+              <fieldset class="native-memory-options" id="nativeMemoryOptions"><legend class="sr-only">Automatic GPU memory mode</legend><label><input type="radio" name="nativeMemoryMode" value="auto" aria-label="Automatic GPU memory" /><span><strong>Automatic</strong><small>Adapt to the available GPU memory.</small></span></label></fieldset>
+              <details class="native-memory-advanced" id="nativeMemoryAdvanced"><summary>Advanced memory settings</summary>
+                <fieldset class="native-memory-options"><legend class="sr-only">Manual GPU memory mode</legend>
+                  <label><input type="radio" name="nativeMemoryMode" value="low" aria-label="Low VRAM" /><span><strong>Low VRAM</strong><small>Use system RAM to reduce GPU memory use. This can be slower and needs more RAM.</small></span></label>
+                  <label><input type="radio" name="nativeMemoryMode" value="balanced" aria-label="Balanced GPU memory" /><span><strong>Balanced</strong><small>Balance generation speed and GPU memory use.</small></span></label>
+                  <label><input type="radio" name="nativeMemoryMode" value="high" aria-label="High VRAM" /><span><strong>High VRAM</strong><small>Keep more models on the GPU. Uses more VRAM and can leave less room for other apps.</small></span></label>
+                </fieldset>
+              </details>
+              <p class="settings-note" id="nativeMemoryWarning">Model, resolution and steps stay unchanged. Large workflows can still exceed available memory.</p>
+              <p class="settings-note" id="nativeMemoryDevice" hidden></p>
+              <div class="native-memory-release" id="nativeMemoryReleaseGroup" hidden><button class="action-btn" id="nativeMemoryRelease" type="button" disabled>Unload models</button><p class="settings-note">Free the memory held by Mix Studio’s loaded models. The next generation loads them again.</p><p class="settings-note" id="nativeMemoryReleaseStatus" role="status" aria-live="polite" hidden></p></div>
+              <p class="settings-note" id="nativeMemoryError" role="alert" hidden></p>
+            </div>
+          </details>
+          <section id="desktopSettingsSection" class="desktop-settings" aria-label="Desktop setup and updates" hidden>
+            <p id="desktopSettingsError" class="desktop-settings-error" role="alert" hidden></p>
+            <div id="desktopSettingsOwner" hidden>
+              <details class="settings-group settings-preference-disclosure" id="desktopEngineGroup" open>
+                <summary class="settings-preference-summary"><span class="settings-preference-summary-copy"><strong>Generation setup</strong><small id="desktopEngineSummary">Checking setup…</small></span><span id="desktopEngineState" class="settings-preference-state">Checking</span></summary>
+                <div class="settings-preference-body">
+                  <p class="settings-note" id="desktopEngineMessage"></p>
+                  <p class="settings-note" id="desktopEngineIdleReason" role="status" aria-live="polite" hidden></p>
+                  <div id="desktopEngineProgressRegion" class="desktop-settings-progress" hidden><progress id="desktopEngineProgress" max="100" aria-label="Generation setup progress"></progress><span id="desktopEngineProgressLabel" role="status"></span></div>
+                  <div class="desktop-settings-actions"><button id="desktopEngineUpdate" class="action-btn" type="button" hidden>Update generation tools</button><button id="desktopEngineRepair" class="action-btn" type="button" aria-describedby="desktopEngineRepairNote" hidden>Repair generation tools</button><button id="desktopEngineCancel" class="action-btn" type="button" hidden>Cancel setup</button></div>
+                  <p class="settings-note" id="desktopEngineRepairNote" hidden>Reinstalls generation tools using saved downloads. Your models and gallery stay in place.</p>
+                  <details class="desktop-settings-advanced"><summary>Change setup</summary>
+                    <p class="settings-note">Changes wait until generation is finished.</p>
+                    <fieldset class="desktop-settings-options" id="desktopEngineOptions"><legend class="sr-only">Generation setup</legend>
+                      <label><input type="radio" name="desktopEngineMode" value="native" checked /><span><strong>Mix Studio</strong><small>Run supported image and video models on this computer.</small></span></label>
+                      <label><input type="radio" name="desktopEngineMode" value="comfy" /><span><strong>ComfyUI compatibility</strong><small>Install ComfyUI for compatible workflows.</small></span></label>
+                      <label><input type="radio" name="desktopEngineMode" value="existing" /><span><strong>Existing ComfyUI</strong><small>Connect an installation or a running server.</small></span></label>
+                    </fieldset>
+                    <div id="desktopExistingEngine" hidden><div class="field"><label for="desktopServerUrl">ComfyUI server URL</label><input id="desktopServerUrl" type="url" inputmode="url" autocomplete="off" placeholder="http://127.0.0.1:8188" /></div><div class="desktop-settings-actions"><button id="desktopConnectUrl" class="action-btn" type="button">Connect server</button><button id="desktopConnectLocal" class="action-btn" type="button">Choose installation</button></div></div>
+                    <button id="desktopEngineInstall" class="action-btn" type="button">Set up Mix Studio</button>
+                  </details>
+                </div>
+              </details>
+              <details class="settings-group settings-preference-disclosure" id="desktopLibraryGroup">
+                <summary class="settings-preference-summary"><span class="settings-preference-summary-copy"><strong>Models &amp; storage</strong><small id="desktopModelSummary">Existing files and library location</small></span></summary>
+                <div class="settings-preference-body">
+                  <div class="desktop-settings-path"><span>Gallery</span><p id="desktopLibraryPath"></p></div>
+                  <div class="desktop-settings-path"><span>Generation tools</span><p id="desktopRuntimePath"></p></div>
+                  <div class="desktop-settings-path"><span>New model downloads</span><p id="desktopDownloadPath"></p></div>
+                  <div class="desktop-settings-actions"><button id="desktopOpenModels" class="action-btn" type="button">Models &amp; storage</button><button id="desktopBrowseFolders" class="action-btn" type="button">Add model folder</button><button id="desktopBrowseFiles" class="action-btn" type="button">Add model files</button><button id="desktopChooseDownloads" class="action-btn" type="button">Choose download folder</button><button id="desktopRescanModels" class="action-btn" type="button">Rescan</button></div>
+                  <p class="settings-note">Existing models stay where they are. Changing the download folder only affects future downloads.</p>
+                </div>
+              </details>
+              <details class="settings-group settings-preference-disclosure" id="desktopPhoneGroup">
+                <summary class="settings-preference-summary"><span class="settings-preference-summary-copy"><strong>Phone access</strong><small>Private Tailscale connection</small></span></summary>
+                <div class="settings-preference-body"><p class="settings-note" id="desktopPhoneMessage"></p><figure id="desktopPhoneQr" class="desktop-settings-phone-qr" hidden><canvas id="desktopPhoneQrCanvas" role="img" aria-label="Scan to connect your phone to Mix Studio" hidden></canvas><figcaption>Scan with your phone to open Mix Studio.</figcaption></figure><div id="desktopPhoneConnection" class="desktop-settings-url" hidden><input id="desktopPhoneUrl" type="text" readonly aria-label="Private phone URL" /><button id="desktopCopyPhone" class="action-btn" type="button">Copy</button></div><p class="settings-note">Keep Mix Studio open and connect your phone to the same Tailscale network.</p></div>
+              </details>
+              <details class="settings-group settings-preference-disclosure" id="desktopUpdatesGroup" open>
+                <summary class="settings-preference-summary"><span class="settings-preference-summary-copy"><strong>Application updates</strong><small id="desktopAppVersion">Mix Studio Desktop</small></span></summary>
+                <div class="settings-preference-body">
+                  <fieldset class="desktop-settings-channel" id="desktopUpdateChannel"><legend>Update channel</legend><label><input type="radio" name="desktopUpdateChannel" value="stable" checked /><span>Stable</span></label><label><input type="radio" name="desktopUpdateChannel" value="preview" /><span>Preview</span></label></fieldset>
+                  <p id="desktopUpdateMessage" class="settings-note" role="status"></p><progress id="desktopUpdateProgress" max="100" aria-label="Application update download" hidden></progress>
+                  <div class="desktop-settings-actions"><button id="desktopCheckUpdates" class="action-btn" type="button">Check for updates</button><button id="desktopDownloadUpdate" class="action-btn" type="button" hidden>Download update</button><button id="desktopInstallUpdate" class="action-btn" type="button" hidden>Restart and update</button></div>
+                </div>
+              </details>
+            </div>
+          </section>
           <button class="settings-group settings-update-info" id="settingsUpdatesBtn" type="button" data-state="checking" aria-label="Open release updates">
             <span class="settings-update-icon" aria-hidden="true">
               <svg viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M18 9a6 6 0 0 0-12 0c0 7-3 7-3 7h18s-3 0-3-7M10 20h4"/></svg>
             </span>
             <span class="settings-update-copy"><small>Release updates</small><strong id="settingsUpdatesStatus">Checking official releases…</strong></span>
-            <span class="settings-update-requirement"><span>Installed <b id="settingsAppVersion">Loading…</b></span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg></span>
+            <span class="settings-update-requirement"><span>Loaded interface <b id="settingsAppVersion">Loading…</b></span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg></span>
           </button>
           <details class="settings-group settings-preference-disclosure" data-settings-preference-section="system-installation">
             <summary class="settings-preference-summary">
@@ -3356,7 +3589,7 @@
               <a id="runtimeUpdateGuide" href="https://docs.comfy.org/installation/update_comfyui" target="_blank" rel="noopener noreferrer">Update guide</a>
             </div>
             <label class="vram-profile-control settings-vram-profile">
-              <span><strong>Generation memory</strong><small>Low VRAM recommends batch one and about one megapixel, but always asks first and offers the exact requested settings. Configured .gguf diffusion models automatically use the GGUF loader; Krea INT8 ConvRot uses ComfyUI's native loader.</small></span>
+              <span><strong>Generation memory</strong><small>Low VRAM suggests one image at about one megapixel. You can keep your requested settings.</small></span>
               <select id="setVramProfile">
                 <option value="auto">Auto</option>
                 <option value="low">Low VRAM · 4–12 GB</option>
@@ -3485,6 +3718,11 @@
 <div class="sheet" id="updatesSheet">
   <section class="sheet-panel updates-panel" role="dialog" aria-modal="true" aria-labelledby="updatesTitle">
     <h3 class="sheet-title"><span id="updatesTitle">Mix Studio updates</span><button data-close type="button" aria-label="Close updates">✕</button></h3>
+    <section class="client-update-ready" id="clientUpdateReady" hidden aria-labelledby="clientUpdateVersion">
+      <strong id="clientUpdateVersion">Updated interface ready</strong>
+      <p id="clientUpdateStatus" role="status" aria-live="polite"></p>
+      <button id="clientReloadBtn" type="button">Reload to update</button>
+    </section>
     <div class="field update-channel-field">
       <label for="updateChannel">Update channel</label>
       <select id="updateChannel" aria-describedby="updateChannelHelp" disabled><option value="stable">Stable — recommended</option><option value="preview">Preview — early testing</option><option value="development">Development — configured Git branch</option></select>
@@ -3763,9 +4001,11 @@
 
 <div class="sheet centered-dialog-sheet" id="h3ReferenceTrimSheet">
   <div class="sheet-panel h3-reference-trim-panel" role="dialog" aria-modal="true" aria-labelledby="h3ReferenceTrimTitle">
-    <h3 class="sheet-title"><span id="h3ReferenceTrimTitle">Trim reference video</span><button data-close aria-label="Close video trimmer">✕</button></h3>
-    <div class="h3-reference-trim-preview">
+    <h3 class="sheet-title"><span id="h3ReferenceTrimTitle">Trim reference clip</span><button data-close aria-label="Close reference trimmer">✕</button></h3>
+    <div class="attach-thumb h3-reference-trim-preview" id="h3ReferenceTrimThumb">
       <video id="h3ReferenceTrimVideo" muted playsinline preload="metadata"></video>
+      <div class="attach-info"><b>Reference video</b><span>Preview and trim</span></div>
+      <button class="attach-x attach-expand" id="h3ReferenceTrimExpand" type="button" aria-label="Expand reference video preview"></button>
     </div>
     <div class="audio-trim h3-reference-trim-track">
       <div class="trim-row">
@@ -3887,6 +4127,39 @@
     </div>
   </section>
 </div>
+<div class="sheet centered-dialog-sheet app-license-sheet" id="appLicenseSheet">
+  <section class="sheet-panel app-license-panel" id="appLicensePanel" role="dialog" aria-modal="true" aria-labelledby="appLicenseTitle" tabindex="-1">
+    <h3 class="sheet-title" id="appLicenseTitle">Mix Studio license<button id="appLicenseClose" type="button" aria-label="Close license">✕</button></h3>
+    <div class="app-license-status"><strong id="appLicenseState" role="status">Checking…</strong><small id="appLicenseSummary" hidden></small></div>
+    <p id="appLicenseMessage" class="app-license-note" hidden></p>
+    <p id="appLicenseError" class="app-license-error" role="alert" hidden></p>
+    <p id="appLicenseNotice" class="app-license-notice" role="status" aria-live="polite" hidden></p>
+    <div id="appLicenseOwner" hidden>
+      <div class="app-license-plans" id="appLicensePlans" role="group" aria-label="License plans">
+        <button class="app-license-plan" id="appLicensePlan-weekly" type="button" disabled><strong>Weekly</strong><span id="appLicensePrice-weekly">Unavailable</span><small>Renews weekly</small></button>
+        <button class="app-license-plan" id="appLicensePlan-monthly" type="button" disabled><strong>Monthly</strong><span id="appLicensePrice-monthly">Unavailable</span><small>Renews monthly</small></button>
+        <button class="app-license-plan" id="appLicensePlan-lifetime" type="button" disabled><strong>Lifetime</strong><span id="appLicensePrice-lifetime">Unavailable</span><small>One-time payment</small></button>
+      </div>
+      <p class="app-license-note" id="appLicensePlanNote">The same Mix Studio features with every plan.</p>
+      <a id="appLicenseExternal" class="app-license-external" target="_blank" rel="noopener noreferrer" hidden>Open checkout</a>
+      <p id="appLicensePending" class="app-license-note" hidden>Finish checkout in your browser, then check activation.</p>
+      <details id="appLicenseActivationDetails" class="app-license-activation-details" hidden><summary id="appLicenseActivationTitle">Already have a license?</summary>
+      <form id="appLicenseActivation" class="app-license-activation" autocomplete="off" hidden>
+        <label for="appLicenseKey" class="sr-only">License key</label>
+        <div class="app-license-key-row"><input id="appLicenseKey" type="password" autocomplete="off" spellcheck="false" maxlength="16384" placeholder="License key" aria-label="License key" /><button id="appLicenseActivate" class="action-btn" type="submit">Activate</button></div>
+      </form></details>
+      <div class="app-license-actions">
+        <button id="appLicenseRefresh" class="action-btn" type="button">Refresh status</button>
+        <button id="appLicenseManage" class="action-btn" type="button" hidden>Manage billing</button>
+        <button id="appLicenseCopy" class="action-btn" type="button" hidden>Copy key</button>
+        <button id="appLicenseCancelCheckout" class="action-btn" type="button" hidden>Cancel pending checkout</button>
+        <button id="appLicenseDeactivate" class="action-btn" type="button" hidden>Deactivate</button>
+      </div>
+      <div id="appLicenseConfirm" class="app-license-confirm" hidden><p>Deactivate this license on this computer? Your Library and downloads remain available.</p><div class="app-license-actions"><button id="appLicenseConfirmCancel" class="action-btn" type="button">Keep license</button><button id="appLicenseDeactivateConfirm" class="action-btn" type="button">Deactivate license</button></div></div>
+    </div>
+    <footer class="app-license-footer"><p class="app-license-note">License covers Mix Studio. Model terms still apply.</p><button id="appLicenseDone" class="action-btn" type="button">Done</button></footer>
+  </section>
+</div>
 <div class="toast-zone" id="toastZone"></div>
 
 <script src="/camera-settings.js"></script>
@@ -3897,11 +4170,24 @@
 <script src="/analytics.js"></script>
 <script src="/support-prompt.js"></script>
 <script src="/qrcodegen.js"></script>
+<script src="/phone-qr.js"></script>
 <script src="/pwa.js"></script>
 <script src="/h3-resolution.js"></script>
 <script src="/h3-prompt-guide.js"></script>
+<script src="/native-upscale-size.js"></script>
+<script src="/native-adapter.js"></script>
+<script src="/native-models.js"></script>
+<script src="/video-finishing.js"></script>
+<script src="/queue-hardware.js"></script>
+<script src="/native-performance.js"></script>
+<script src="/alpha-preview.js"></script>
+<script src="/video-source-toggle.js"></script>
+<script src="/client-update.js"></script>
 <script src="/release-notes.js"></script>
+<script src="/media-filename.js"></script>
 <script src="/app.js"></script>
+<script src="/desktop-settings.js"></script>
+<script src="/app-license.js"></script>
 <script src="/model-select.js"></script>
 <script src="/splat-workspace.js"></script>
 </body>

@@ -5,6 +5,7 @@
  * Serves a mobile-first web app; ComfyUI does the heavy lifting.
  */
 'use strict';
+const ltx25Alpha = require('./lib/ltx25-alpha');
 
 const http = require('http');
 const { createSplatService, orbitOptions, buildSplatOrbitGraph, ORBIT_PROMPT, ORBIT_SECONDS } = require('./lib/gaussian-splats');
@@ -25,6 +26,9 @@ const {
 } = require('./lib/app-assets');
 const { createGithubReleaseChecker } = require('./lib/github-releases');
 const { resolveRuntimeConfig, publicAnalyticsConfig } = require('./lib/runtime-config');
+const { createDesktopControl, inspectDesktopQueue, stopOwnedRuntime } = require('./lib/desktop-control');
+const { createDesktopMobileServer } = require('./lib/desktop-mobile');
+const { createMobileHandoff } = require('./lib/mobile-handoff');
 const { sam3InstallStatus } = require('./lib/sam3-installer');
 const { probeSageAttention } = require('./lib/sage-attention');
 const { probeH3SlaAttention } = require('./lib/h3-sla-attention');
@@ -388,10 +392,10 @@ const {
 } = require('./lib/export-location');
 const {
   normalizeGenerationName,
-  generationFileStem,
   smartGenerationName,
   smartAssetFilename,
 } = require('./lib/generation-name');
+const mediaFilename = require('./public/media-filename');
 const {
   PROFILE_COOKIE,
   hashPin,
@@ -428,6 +432,10 @@ const SETUP_FEATURE_MANIFEST = loadJson(path.join(ROOT, 'installer', 'feature-ma
 let RUNTIME = resolveRuntimeConfig(ROOT);
 let videoExtensionFfmpeg = '';
 const DATA = RUNTIME.dataDir;
+const { createAppLicensing, readLicenseConfig } = require('./lib/app-license');
+const { requiresLicense } = require('./lib/app-license-token');
+const appLicensing = createAppLicensing({ config: readLicenseConfig(ROOT), storageDir: DATA });
+setInterval(() => { appLicensing.refreshIfDue().catch(() => {}); }, 15 * 60 * 1000).unref();
 const UPDATE_CHANNEL_FILE = path.join(DATA, 'update-channel.json');
 const savedUpdateChannel = loadJson(UPDATE_CHANNEL_FILE, {}).channel;
 let appReleaseChannel = process.env.MIXBOX_RELEASE_CHANNEL || savedUpdateChannel || RUNTIME.update.releaseChannel || 'stable';
@@ -439,7 +447,8 @@ const VIDEO_PREVIEWS = path.join(DATA, 'video-previews');
 const INPUTS = path.join(DATA, 'inputs');
 const TRASH_ROOT = path.join(DATA, 'trash');
 const PROMPT_PACKS = path.join(DATA, 'addons', 'prompt-packs');
-const PORT = Number(process.env.PORT || 3300);
+let PORT = Number(process.env.PORT || 3300);
+const HOST = process.env.MIXBOX_HOST || (RUNTIME.installMode === 'desktop' ? '127.0.0.1' : '0.0.0.0');
 const MAX_DOCUMENTATION_VIDEO_BYTES = 256 * 1024 * 1024;
 
 fs.mkdirSync(IMAGES, { recursive: true });
@@ -553,6 +562,9 @@ const DEFAULT_SETTINGS = {
   ltxUpscaler: 'ltx-2.3-spatial-upscaler-x2-1.1.safetensors',
   ltx25Unet: 'ltx-2.5-22b-distilled-transformer-comfy-int8-convrot.safetensors',
   ltx25TextEncoder: 'gemma4-12b-with-proj-ltx-2.5-comfy-int8-convrot.safetensors',
+  ltx25AlphaUnet: 'ltx-2.5-22b-distilled-transformer-bf16.safetensors',
+  ltx25AlphaTextEncoder: 'gemma4-12b-with-proj-ltx-2.5-bf16.safetensors',
+  ltx25AlphaLora: ltx25Alpha.ALPHA_LORA,
   ltx25QualityUnet: 'ltx-2.5-22b-dev-transformer-bf16.safetensors',
   ltx25QualityTextEncoder: 'gemma4-12b-with-proj-ltx-2.5-bf16.safetensors',
   ltx25DistilledLora: 'ltx-2.5-22b-distilled-lora-450-bf16.safetensors',
@@ -670,6 +682,7 @@ function migrateStoredSettings(value) {
 
 const storedSettingsMigration = migrateStoredSettings(loadJson(SETTINGS_FILE, {}));
 let settings = normalizeSettings(Object.assign({}, DEFAULT_SETTINGS, storedSettingsMigration.stored));
+if (RUNTIME.installMode === 'desktop' && RUNTIME.comfy.url) settings.comfyUrl = RUNTIME.comfy.url;
 if (storedSettingsMigration.changed && fs.existsSync(SETTINGS_FILE)) saveJsonSync(SETTINGS_FILE, settings);
 let sparkAccess = normalizeSparkAccess(loadJson(SPARK_ACCESS_FILE, {}));
 const APP_RESTART_SETTINGS_AT_BOOT = Object.freeze({ comfyUrl: settings.comfyUrl });
@@ -1014,7 +1027,207 @@ const CLIENT_ID = 'kreastudio-' + crypto.randomBytes(6).toString('hex');
 // replacement process even when a restart is too fast to produce a failed
 // network request.
 const SERVER_INSTANCE_ID = crypto.randomBytes(12).toString('hex');
+const hardwareProfiler = require('./lib/hardware-profiler').createHardwareProfiler();
 const jobs = new Map(); // promptId -> job
+const modelLibrary = RUNTIME.backend === 'native' ? require('./lib/model-library').createModelLibrary({
+  configFile: path.join(DATA, 'model-library.json'), defaultDownloadDir: path.join(DATA, 'models'),
+}) : null;
+const modelLibraryReady = modelLibrary?.scan();
+const nativeModelDownloads = modelLibrary ? require('./lib/native-model-downloads').createNativeModelDownloads({
+  library: modelLibrary, onProgress(status) { broadcast('nativeModels', { profileId: db.profiles[0]?.id, phase: status.phase, progress: status.progress, busy: status.busy }); },
+}) : null;
+const nativeUiCompat = require('./lib/native-ui-compat');
+const nativeUiJobs = new Map();
+const nativeExportPreparations = new Map();
+const nativeExportRecovery = require('./lib/native-export-recovery');
+const nativeCompositePreparations = new Map();
+const nativeInputAccess = new (require('node:async_hooks').AsyncLocalStorage)();
+function visibleNativeGalleryItem(profileId, unlocked, id) {
+  return galleryView(db, unlocked).items.find((entry) => entry.id === id && entry.profileId === profileId);
+}
+function nativeExportRecords(item) {
+  return [...(item.downloads || []), ...(item.videos || [])].filter((entry) => entry.info?.processed === 'alpha-export'
+    && entry.info.transparent === true && ['prores', 'webm', 'gif'].includes(entry.info.format));
+}
+async function nativeExportFile(item, entry) {
+  if (!entry) return null;
+  const info = entry.info;
+  let media;
+  try {
+    require('./lib/video-finishing').alphaExportSource(item, info.alphaMatteId, info.format, info.sourceVideoId);
+    media = safeMediaPath(VIDEOS, entry.file);
+  } catch { return null; }
+  if (!media) return null;
+  try {
+    const stat = await fsp.stat(media.file);
+    if (!stat.isFile()) return null;
+    return { file: media.file, bytes: stat.size };
+  } catch (error) {
+    if (['ENOENT', 'ENOTDIR'].includes(error.code)) return null;
+    throw error; // Temporary I/O failures remain retryable, not false absence.
+  }
+}
+function nativeExportDescriptor(item, entry, bytes) {
+  const format = entry.info.format;
+  return { id: entry.id, itemId: item.id, format, bytes, width: entry.info.width, height: entry.info.height,
+    ...(format === 'webm' ? { quality: entry.info.quality || 'lossless' } : {}), ...(format === 'gif' ? { gifSize: entry.info.gifSize || 'original' } : {}),
+    sourceVideoId: entry.info.sourceVideoId, alphaMatteId: entry.info.alphaMatteId,
+    filename: mediaFilename.filename(item, { media: entry, extension: { prores: 'mov', webm: 'webm', gif: 'gif' }[format] }),
+    mimeType: { prores: 'video/quicktime', webm: 'video/webm', gif: 'image/gif' }[format],
+    url: '/api/video/export-alpha/download?id=' + encodeURIComponent(item.id) + '&downloadId=' + encodeURIComponent(entry.id) };
+}
+function withNativeInputAccess(req, task) {
+  return nativeInputAccess.run({ profileId: req.profile.id, unlocked: isPrivateUnlocked(req) }, task);
+}
+const nativePerformance = RUNTIME.backend === 'native' ? require('./lib/native-performance').createNativePerformance(path.join(DATA, 'native-performance.json')) : null;
+const nativeEngine = RUNTIME.backend === 'native' ? require('./lib/native-engine').createNativeEngine({ ...RUNTIME.native, memoryMode: nativePerformance.status().memoryMode,
+    onLog(text) { const message = String(text).slice(-8192).trimEnd(); if (message) console.error('[native]', message); },
+  }) : null;
+async function resolveNativeInput(name, profileId, kind = 'image') {
+    const asset = db.uploadedAssets.find((entry) => entry.name === name && entry.profileId === profileId && !entry.deletedAt);
+    if (!asset && kind === 'video') {
+      const ids = nativeUiCompat.galleryVideoInputIds(name), access = nativeInputAccess.getStore();
+      const item = ids && access?.profileId === profileId && visibleNativeGalleryItem(profileId, access.unlocked, ids.itemId);
+      const video = item?.videos?.find((entry) => entry.id === ids.videoId);
+      if (video?.file && path.basename(video.file) === video.file) {
+        const file = path.join(VIDEOS, video.file); await fsp.access(file); return file;
+      }
+    }
+    if (!asset && kind === 'image') {
+      const galleryId = nativeUiCompat.galleryInputId(name);
+      const access = nativeInputAccess.getStore();
+      const item = galleryId && access?.profileId === profileId && visibleNativeGalleryItem(profileId, access.unlocked, galleryId);
+      if (item?.file && path.basename(item.file) === item.file) {
+        const file = path.join(IMAGES, item.file); await fsp.access(file); return file;
+      }
+    }
+    if (!asset || asset.kind !== kind) throw Object.assign(new Error(`Reference ${kind} not found in this profile.`), { status: 404 });
+    const file = inputAssetPath(INPUTS, name);
+    await fsp.access(file); return file;
+}
+const nativePromptAi = nativeEngine ? require('./lib/native-prompt-ai').createNativePromptAi({
+  getProvider: configuredExternalLlm, getSettings: () => settings, resolveInput: resolveNativeInput,
+}) : null;
+const nativeStudio = nativeEngine ? require('./lib/native-studio').createNativeStudio({
+  engine: nativeEngine,
+  cacheDir: RUNTIME.native.cacheDir, runtimeVersion: RUNTIME.native.version, imagesDir: IMAGES, videosDir: VIDEOS, library: modelLibrary, libraryReady: modelLibraryReady, refreshLibrary: () => modelLibrary.refreshIfChanged(),
+  getHistory: (profileId) => db.items.filter((item) => item.profileId === profileId),
+  async inputDimensions(file) {
+    return nativeEngine.inspectImage(file);
+  },
+  resolveInput: resolveNativeInput,
+  promptAi: nativePromptAi,
+  saveItem(item, finishingContext) {
+    if (!db.profiles.some((entry) => entry.id === item.profileId)) throw new Error('The generating profile was removed.');
+    const parentContext = nativeUiJobs.get(finishingContext?.parentJobId || item.id);
+    const context = finishingContext ? { ...parentContext, ...finishingContext } : parentContext;
+    const original = context?.itemId && db.items.find((entry) => entry.id === context.itemId && entry.profileId === item.profileId);
+    if (context?.itemId && !original) throw new Error('The source image was removed before generation finished.');
+    if (context?.kind === 'export') {
+      require('./lib/video-finishing').alphaExportSource(original, context.alphaMatteId, context.format, context.sourceVideoId);
+      for (const entry of item.videos || []) entry.info.exportJobId = item.id;
+    }
+    const saved = nativeUiCompat.mergeNativeGalleryResult(item, original, context);
+    if (context?.kind === 'export') {
+      context.downloadId = item.videos[0].id;
+      context.savedItem = saved;
+      saveDb();
+      return saved;
+    }
+    if (context) {
+      const promptMetadata = {};
+      if (context.promptTemplate !== undefined) promptMetadata.promptTemplate = context.promptTemplate;
+      if (context.promptPresets !== undefined) promptMetadata.promptPresets = context.promptPresets;
+      Object.assign(item, promptMetadata);
+      if (item.maskImageName) Object.assign(item, context.maskMetadata);
+      if (item.editOutpaint && context.outpaintMaskOffset !== undefined) item.editOutpaint.maskOffset = context.outpaintMaskOffset;
+      for (const video of item.videos || []) Object.assign(video.info, promptMetadata);
+    }
+    if (saved === item) {
+      if (context?.folder && db.folders.some((folder) => folder.id === context.folder && folder.profileId === item.profileId)) item.folder = context.folder;
+      if (context?.sourceItemId) item.sourceItemId = context.sourceItemId;
+      db.items.unshift(item);
+    }
+    if (context) context.savedItem = saved;
+    if (parentContext) parentContext.savedItem = saved;
+    pushHistory({ kind: context?.kind === 'upscale' ? 'upscale' : item.mode === 'video' ? 'video' : item.mode === 'edit' ? 'edit' : 'gen', profileId: item.profileId, itemId: saved.id, label: item.prompt.slice(0, 80), durationMs: item.durationMs });
+    return saved;
+  },
+  updateFinishing(itemId, profileId, status) {
+    const item = db.items.find((entry) => entry.id === itemId && entry.profileId === profileId);
+    if (!item || !db.profiles.some((entry) => entry.id === profileId)) throw new Error('The source gallery item is no longer available.');
+    const video = item.videos?.find((entry) => entry.id === status.sourceVideoId);
+    if (!video) throw new Error('The source video is no longer available.');
+    video.info.finishing = status;
+    saveDb();
+  },
+  updateImageFinishing(itemId, profileId, status) {
+    const item = db.items.find((entry) => entry.id === itemId && entry.profileId === profileId);
+    if (!item || !db.profiles.some((entry) => entry.id === profileId)) throw new Error('The source gallery item is no longer available.');
+    item.imageFinishing = status;
+    saveDb();
+  },
+  emit(event, data) {
+    if (event === 'nativeItemSaved') {
+      // Streams can outlive private-folder unlock cookies. Invalidate only;
+      // browsers refetch the gallery with their current authorization.
+      broadcast(event, { profileId: data.profileId, jobId: data.jobId, itemId: data.itemId, kind: data.kind });
+      return;
+    }
+    const context = nativeUiJobs.get(data.jobId);
+    const completedItems = context?.savedItem ? [context.savedItem] : (data.items || []);
+    const privateCompletion = event === 'jobDone' && completedItems.some((item) => db.folders.some((folder) => folder.id === item.folder && folder.locked));
+    if (event === 'jobError' && data.profileId !== db.profiles[0]?.id) {
+      console.error('[native job]', data.jobId, data.message);
+      data = { ...data, message: data.code === 'cancelled' ? 'Generation cancelled.' : 'Generation failed. Ask the owner to check the desktop engine log for details.' };
+    }
+    if (event === 'jobDone' && context?.kind === 'export') {
+      // No paths/media are sent through streams that may outlive an unlock.
+      // The client obtains its download with the current auth/private cookie.
+      broadcast('nativeExportReady', { profileId: data.profileId, jobId: data.jobId, itemId: context.itemId, downloadId: context.downloadId });
+    } else if (privateCompletion) {
+      const item = completedItems[0];
+      // Streams outlive changes to private-gallery cookies. Send invalidation
+      // only; each browser refetches using its current authorization.
+      broadcast('privateGalleryChanged', { profileId: data.profileId, jobId: data.jobId, itemId: item.id,
+        kind: context?.kind || (item.mode === 'video' ? 'video' : 'image') });
+    } else if (context?.kind === 'imageComposite' && context.composite && event === 'jobDone') {
+      broadcast('imageCompositeDone', { profileId: data.profileId, jobId: data.jobId, item: context.savedItem, composite: context.composite });
+    } else if (context && event === 'jobDone' && ['video', 'upscale'].includes(context.kind)) {
+      broadcast(context.kind === 'video' ? 'videoDone' : 'upscaleDone', {
+        profileId: data.profileId, jobId: data.jobId, item: context.savedItem || data.items?.[0],
+      });
+    } else if (event === 'jobError' && data.code === 'cancelled') {
+      broadcast('jobCancelled', { profileId: data.profileId, jobId: data.jobId, itemId: context?.itemId });
+    } else broadcast(event, context && event === 'jobError' ? { ...data, itemId: context.itemId, kind: context.kind } : data);
+    if (event === 'jobError' && data.originalPreserved && context?.savedItem) {
+      // A failed finishing stage still leaves useful saved outputs. Refetch
+      // through the browser's current private-folder authorization.
+      broadcast('privateGalleryChanged', { profileId: data.profileId, jobId: data.jobId,
+        itemId: context.savedItem.id, kind: context.kind || (context.savedItem.mode === 'video' ? 'video' : 'image') });
+    }
+    if (event === 'nativeProgress') {
+      const [uiEvent, uiData] = nativeUiCompat.nativeProgressEvent(data); broadcast(uiEvent, uiData);
+    }
+    if (event === 'jobDone' && context) {
+      nativeUiJobs.delete(data.jobId);
+    } else if (event === 'jobError') {
+      nativeUiJobs.delete(data.jobId);
+    }
+  },
+}) : null;
+function nativePublicStatus(profile) {
+  const snapshot = nativeStudio.status(profile.id), owner = profile.id === db.profiles[0]?.id;
+  if (!owner && snapshot.library) {
+    snapshot.library = { files: snapshot.library.files.map(({ path: _path, ...file }) => file), selections: snapshot.library.selections, pipelines: snapshot.library.pipelines, warnings: [] };
+  }
+  if (!owner) {
+    if (snapshot.worker.error) snapshot.worker.error = 'The native engine needs attention. Ask the owner to check desktop setup.';
+    if (snapshot.model.error) snapshot.model.error = 'Model setup needs attention. Ask the owner to check desktop setup.';
+  }
+  const downloads = nativeModelDownloads.status();
+  return { ...snapshot, profileId: profile.id, owner, downloads: owner ? downloads : { busy: downloads.busy, phase: downloads.phase, progress: downloads.progress }, mobile: desktopMobile?.status() || null };
+}
 const externalPromptPreflights = new Map(); // synthetic id -> external prompt enhancement
 const queueHealthState = { lowGpuSince: null };
 let dependencyInstallRunning = false;
@@ -1155,22 +1368,22 @@ async function getSetupHardwareInfo(force = false) {
 }
 
 const COMFY_LIFECYCLE_FILE = path.join(DATA, 'comfy-lifecycle.json');
-let comfyLifecycleConfig = normalizeLifecycleConfig();
+let comfyLifecycleConfig = normalizeLifecycleConfig({ enabled: RUNTIME.installMode === 'desktop' && RUNTIME.comfy.mode === 'managed' });
 try { comfyLifecycleConfig = normalizeLifecycleConfig(JSON.parse(fs.readFileSync(COMFY_LIFECYCLE_FILE, 'utf8'))); } catch { /* opt-in defaults */ }
 const comfyLifecycle = createComfyLifecycle({
   config: () => comfyLifecycleConfig,
-  available: () => ['preview', 'development'].includes(appReleaseChannel),
+  available: () => RUNTIME.installMode === 'desktop' || ['preview', 'development'].includes(appReleaseChannel),
   plan: () => managedLaunchPlan({ ...RUNTIME, comfy: { ...RUNTIME.comfy, url: settings.comfyUrl } }),
   launchBusy: () => !!(jobs.size || dependencyInstallRunning || comfyRestartRunning || comfyStartRunning || comfySetupProcess || appUpdateRunning),
   busy: () => !!(jobs.size || externalPromptPreflights.size || dependencyInstallRunning
     || comfyRestartRunning || comfyStartRunning || comfySetupProcess || appUpdateRunning
     || [...smartPlanRequests.values()].some((request) => !['complete', 'failed'].includes(request.status))),
 });
-setInterval(() => { comfyLifecycle.tick(); }, 30000).unref();
+setInterval(() => { if (!nativeStudio) comfyLifecycle.tick(); }, 30000).unref();
 const MANAGED_GENERATION_ROUTES = new Set([
   '/api/upload', '/api/edit-mask/sam3', '/api/generate', '/api/upscale',
   '/api/director/assets', '/api/director/generate', '/api/animate',
-  '/api/video/upscale', '/api/video/interpolate', '/api/composite',
+  '/api/video/upscale', '/api/video/interpolate', '/api/video/alpha', '/api/video/export-alpha', '/api/composite',
   '/api/depth-preview', '/api/image-composite', '/api/motionprompt', '/api/imageprompt',
   '/api/prompt/local-model/test',
 ]);
@@ -1192,7 +1405,11 @@ function applySetupConnection(values) {
   // pending. portableSetupConfig normally supplies the conventional 8188
   // default, which would make an unrelated local ComfyUI look selected.
   if (values.clearUrl === true) config.comfy.url = '';
-  writePortableSetupConfig(ROOT, config);
+  writePortableSetupConfig(ROOT, config, { configFile: RUNTIME.installMode === 'desktop' ? RUNTIME.configFile : undefined });
+  if (RUNTIME.installMode === 'desktop') {
+    if (config.comfy.pythonPath) process.env.COMFYUI_PYTHON = config.comfy.pythonPath;
+    else delete process.env.COMFYUI_PYTHON;
+  }
   RUNTIME = resolveRuntimeConfig(ROOT);
   settings.comfyUrl = config.comfy.url;
   saveJsonSync(SETTINGS_FILE, settings);
@@ -1201,6 +1418,9 @@ function applySetupConnection(values) {
   comfyCompatibilitySnapshot = null;
   comfyCompatibilityAt = 0;
   if (previousUrl !== settings.comfyUrl) resetComfyTransport();
+  if (RUNTIME.installMode === 'desktop' && process.connected && typeof process.send === 'function') {
+    process.send({ type: 'desktop:connection-changed', comfy: config.comfy }, () => {});
+  }
   return config;
 }
 
@@ -1343,7 +1563,7 @@ async function assertDesktopIsIdle() {
     error.code = 'desktop_busy';
     return error;
   };
-  if (jobs.size || externalPromptPreflights.size) {
+  if (nativeStudio?.busy() || nativeModelDownloads?.busy() || jobs.size || externalPromptPreflights.size) {
     throw busy('Wait for the Mix Studio queue to finish before changing desktop dependencies.');
   }
   try {
@@ -1504,6 +1724,7 @@ async function queueHealth(running, pending) {
 }
 
 async function comfyFetch(p, opts) {
+  if (nativeStudio) throw Object.assign(new Error('This workflow is not yet available in the native engine.'), { code: 'native_unsupported', status: 409 });
   const url = settings.comfyUrl.replace(/\/$/, '') + p;
   let res;
   try {
@@ -1728,6 +1949,14 @@ function configuredModelsStatus(info) {
       audioVae: modelStatus(info, 'VAELoader', 'vae_name', settings.ltx25AudioVae),
       upscaler: modelStatus(info, 'LatentUpscaleModelLoader', 'model_name', settings.ltx25Upscaler),
     },
+    ltx25Alpha: {
+      label: 'LTX 2.5 Alpha Gen (Beta)',
+      model: diffusionModelStatus(info, settings.ltx25AlphaUnet),
+      textEncoder: modelStatus(info, 'CLIPLoader', 'clip_name', settings.ltx25AlphaTextEncoder),
+      videoVae: modelStatus(info, 'VAELoader', 'vae_name', settings.ltx25VideoVae),
+      audioVae: modelStatus(info, 'VAELoader', 'vae_name', settings.ltx25AudioVae),
+      alphaLora: modelStatus(info, 'LTXICLoRALoaderModelOnly', 'lora_name', settings.ltx25AlphaLora, loraList),
+    },
     ltx25Quality: {
       label: 'LTX 2.5 Quality',
       model: diffusionModelStatus(info, settings.ltx25QualityUnet),
@@ -1822,6 +2051,7 @@ const DEPENDENCY_NODE_GROUP_COMPONENTS = Object.freeze({
     ultimateupscale: ['ultimateupscale'],
     video: ['video'],
     ltx25: ['ltx25'],
+    ltx25alpha: ['ltx25alpha'],
     ltx25quality: ['ltx25quality'],
     h3: ['h3'],
     h3r2v: ['h3r2v'],
@@ -1860,6 +2090,7 @@ const DEPENDENCY_MODEL_GROUP_COMPONENTS = Object.freeze({
   upscale: ['upscale'],
   ltx: ['video'],
   ltx25: ['ltx25'],
+  ltx25Alpha: ['ltx25alpha'],
   ltx25Quality: ['ltx25quality'],
   h3: ['h3'],
   h3Ref: ['h3r2v'],
@@ -2227,6 +2458,7 @@ function resetComfyTransport() {
 }
 
 function ensureWs() {
+  if (nativeStudio) return;
   if (typeof WebSocket === 'undefined') return; // Node < 22 -> polling fallback
   if (ws && (ws.readyState === 0 || ws.readyState === 1)) return;
   const url = settings.comfyUrl.replace(/^http/, 'ws').replace(/\/$/, '') + '/ws?clientId=' + CLIENT_ID;
@@ -2913,7 +3145,7 @@ async function completeJob(pid) {
     item.videos = (Array.isArray(item.videos) ? item.videos : []).concat([entry]);
     completeSmartJob(job, [item]);
     saveDb();
-    const videoActionLabel = job.videoInfo.processed === 'upscale'
+    const videoActionLabel = job.videoInfo.processed === 'alpha' ? 'Alpha matte' : job.videoInfo.processed === 'upscale'
       ? `Video upscale (${{ seedvr2: 'SeedVR2', rtx: 'RTX' }[job.videoInfo.upscaleEngine] || 'RTX'})`
       : (job.videoInfo.processed === 'interpolate'
         ? 'Frame interpolation'
@@ -3174,7 +3406,7 @@ async function completeJob(pid) {
 
 /* Polling fallback: no native WebSocket (Node < 22) OR the WS connection is down. */
 setInterval(async () => {
-  if (!jobs.size) return;
+  if (nativeStudio || !jobs.size) return;
   const socketOpen = typeof WebSocket !== 'undefined' && ws && ws.readyState === 1;
   const socketStale = socketOpen && Date.now() - lastWsMessageAt > 15_000;
   const needsTextReconciliation = [...jobs.values()]
@@ -3216,6 +3448,70 @@ function configuredExternalLlm() {
     externalLlmOpenAiApiKey: settings.externalLlmOpenAiApiKey || process.env.OPENAI_API_KEY || '',
     externalLlmGeminiApiKey: settings.externalLlmGeminiApiKey || process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || '',
   }));
+}
+
+function nativePromptSettings(owner) {
+  return { backend: 'native', smartFilenames: settings.smartFilenames, appRestartRequired: false,
+    ...require('./lib/native-prompt-ai').settingsResponse(settings),
+    ...(owner ? { galleryPassword: galleryPassword(settings) } : {}), promptAi: nativePromptAi.status() };
+}
+const nativePromptRequests = new Map();
+async function handleNativePromptRoute(req, res, url, route, profile) {
+  const requestId = promptRevisionRequestId(url.searchParams.get('requestId'));
+  if (route.endsWith('/status')) {
+    if (req.method !== 'GET') return json(res, 405, { error: 'Use GET for prompt status.' });
+    const record = nativePromptRequests.get(`${profile.id}:${requestId}`);
+    if (!record) return json(res, 404, { error: 'Prompt revision status is no longer available.' });
+    return json(res, 200, { requestId, stage: record.stage, message: record.stage === 'running' ? 'Rewriting prompt…' : `Prompt revision ${record.stage}`, attempt: record.attempt, position: null, jobId: record.jobId });
+  }
+  if (req.method !== 'POST') return json(res, 405, { error: 'Use POST for prompt assistance.' });
+  const body = await readJsonBody(req);
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return json(res, 400, { error: 'Provide a prompt request.' });
+  const key = `${profile.id}:${promptRevisionRequestId(body.requestId)}`;
+  if (route.endsWith('/cancel')) {
+    const record = nativePromptRequests.get(key);
+    if (!record) return json(res, 404, { error: 'This prompt revision is no longer available.' });
+    record.controller.abort(); record.stage = 'cancelled';
+    return json(res, 200, { ok: true, running: false });
+  }
+  const test = route === '/api/prompt/provider/test';
+  if (test && profile.id !== db.profiles[0]?.id) return json(res, 403, { error: 'Only the owner can test shared Prompt AI settings.' });
+  if (externalPromptPreflights.size >= 8) return json(res, 409, { error: 'Wait for an active prompt request to finish.' });
+  const revise = route === '/api/prompt/revise';
+  if (revise && !promptRevisionRequestId(body.requestId)) return json(res, 400, { error: 'A valid prompt revision request ID is required.' });
+  if (revise && ['preparing', 'running'].includes(nativePromptRequests.get(key)?.stage)) return json(res, 409, { error: 'That prompt revision is already running.' });
+  let imageName = body.imageName || '';
+  if (body.id) {
+    const item = visibleNativeGalleryItem(profile.id, isPrivateUnlocked(req), body.id);
+    if (!item) return json(res, 404, { error: 'Image not found in this profile.' });
+    imageName = nativeUiCompat.galleryInputName(item.id);
+  }
+  const names = [imageName, body.endImageName].filter(Boolean);
+  const action = test ? 'test' : revise ? 'revise' : route === '/api/motionprompt' ? 'motion' : 'image';
+  const controller = new AbortController();
+  const disconnected = () => { if (!res.writableEnded) controller.abort(); };
+  res.once('close', disconnected);
+  const jobId = `native-prompt-${crypto.randomUUID()}`;
+  const record = { jobId, profileId: profile.id, native: true, controller, queuedAt: Date.now(), stage: 'preparing', attempt: 1 };
+  if (revise) nativePromptRequests.set(key, record);
+  externalPromptPreflights.set(jobId, record); broadcast('queueChanged', { profileId: profile.id });
+  try {
+    const result = await withNativeInputAccess(req, () => nativePromptAi.run(action, {
+      engine: String(body.engine || (body.kind === 'video' ? 'ltx25' : 'krea2')), kind: body.kind,
+      prompt: revise ? body.currentPrompt : body.prompt, changeRequest: body.changeRequest,
+      refImages: names, mode: body.h3Mode || 'frames', seconds: body.seconds,
+      allowedReferenceTokens: Array.isArray(body.allowedReferenceTokens) ? h3PromptReferenceTokens(...body.allowedReferenceTokens) : undefined,
+    }, { profileId: profile.id, signal: controller.signal, onProgress(progress) { record.stage = 'running'; record.attempt = progress.attempt || 1; } }));
+    if (controller.signal.aborted || !db.profiles.some((entry) => entry.id === profile.id)) throw Object.assign(new Error('Prompt assistance cancelled.'), { code: 'cancelled', status: 409 });
+    record.stage = 'done';
+    if (!res.destroyed) return json(res, 200, test ? { ok: true, provider: result.provider, model: result.model, response: result.prompt.slice(0, 120) } : { prompt: result.prompt, warnings: [] });
+  } catch (error) {
+    record.stage = controller.signal.aborted || error.code === 'cancelled' ? 'cancelled' : 'error';
+    if (!res.destroyed) return json(res, error.status || 502, { error: error.message, code: record.stage === 'cancelled' ? 'job_cancelled' : error.code || 'native_prompt_failed' });
+  } finally {
+    externalPromptPreflights.delete(jobId); broadcast('queueChanged', { profileId: profile.id }); res.off('close', disconnected);
+    if (revise) { const timer = setTimeout(() => { if (nativePromptRequests.get(key) === record) nativePromptRequests.delete(key); }, 300000); timer.unref(); }
+  }
 }
 
 function configuredSmartPlannerLlm() {
@@ -6563,7 +6859,7 @@ const MIME = {
   '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png',
   '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.json': 'application/json',
   '.webmanifest': 'application/manifest+json', '.ico': 'image/x-icon',
-  '.mp4': 'video/mp4', '.webm': 'video/webm', '.mov': 'video/quicktime',
+  '.mp4': 'video/mp4', '.webm': 'video/webm', '.mov': 'video/quicktime', '.gif': 'image/gif',
   '.wav': 'audio/wav', '.mp3': 'audio/mpeg', '.m4a': 'audio/mp4', '.flac': 'audio/flac',
   '.ogg': 'audio/ogg', '.oga': 'audio/ogg', '.aac': 'audio/aac', '.opus': 'audio/opus',
 };
@@ -6575,6 +6871,9 @@ function serveFile(res, file, range) {
     const cacheHeaders = dataFile
       ? { 'Cache-Control': 'private, max-age=31536000, immutable', Vary: 'Cookie' }
       : { 'Cache-Control': 'no-cache' };
+    // Explicit downloads can be renamed and require current authorization.
+    // Keep a caller's no-store policy instead of replacing it with media cache.
+    if (res.hasHeader('Cache-Control')) cacheHeaders['Cache-Control'] = res.getHeader('Cache-Control');
     // Range support so <video> can seek
     if (range) {
       const m = range.match(/bytes=(\d*)-(\d*)/);
@@ -6745,6 +7044,16 @@ function canAccessProfileMedia(req, profile, kind, fileName) {
   return false;
 }
 
+function galleryMediaDownloadName(req, profile, kind, fileName, itemId) {
+  const visible = galleryView(db, isPrivateUnlocked(req)).items.filter(item => item.profileId === profile.id);
+  for (const item of visible) {
+    if (itemId && item.id !== itemId) continue;
+    const asset = mediaFilename.asset(item, fileName, kind);
+    if (asset) return mediaFilename.filename(item, asset);
+  }
+  return null;
+}
+
 /* ------------------------------------------------------------------ */
 /* API routes                                                          */
 /* ------------------------------------------------------------------ */
@@ -6792,6 +7101,7 @@ const REQUIRED_CLASSES = {
     'VAEDecodeTiled', 'LTXVAudioVAEDecode', 'CreateVideo', 'SaveVideo', 'ImageScale',
     'LTXVPreprocess', 'LoadImage', 'LoadAudio', 'LTXVAudioVAEEncode', 'SolidMask',
     'SetLatentNoiseMask', 'ImageFromBatch', 'SaveImage'],
+  ltx25alpha: ltx25Alpha.REQUIRED_NODES,
   ltx25quality: ['LTXVScheduler', 'LTXVSpatioTemporalGuidance', 'LTXVModalityGuidance'],
   h3: ['UNETLoader', 'CLIPLoader', 'VAELoader', 'LoraLoaderModelOnly', 'MiniMaxH3ImageToVideo', 'RandomNoise', 'BasicGuider',
     'KSamplerSelect', 'BasicScheduler', 'SamplerCustomAdvanced', 'VAEDecode', 'VAEDecodeAudio',
@@ -6867,7 +7177,7 @@ function setupDependencyComponentInfo(id, fit, krea2Core, h3Core, ltx25Core = nu
     component.blockedBy = 'comfy-core';
     component.installReason = minimaxH3CompatibilityError(h3Core);
   }
-  if ((id === 'ltx25' || id === 'ltx25quality') && ltx25Core && ltx25Core.supported !== true) {
+  if ((id === 'ltx25' || id === 'ltx25quality' || id === 'ltx25alpha') && ltx25Core && ltx25Core.supported !== true) {
     component.installable = false;
     component.blockedBy = 'comfy-core';
     component.installReason = ltx25CompatibilityError(ltx25Core);
@@ -7139,8 +7449,15 @@ const splatService = createSplatService({
 });
 
 async function handleApi(req, res, url) {
-  try { return await handleApiRequest(req, res, url); }
-  finally { req.releaseComfyLifecycle?.(); }
+  let releaseDesktop;
+  try {
+    if (desktopControl && !['GET', 'HEAD', 'OPTIONS'].includes(req.method)) {
+      try { releaseDesktop = desktopControl.enterMutation(); }
+      catch (error) { return json(res, 503, { error: error.message, code: error.code }); }
+    }
+    return await handleApiRequest(req, res, url);
+  }
+  finally { req.releaseComfyLifecycle?.(); releaseDesktop?.(); }
 }
 
 async function handleApiRequest(req, res, url) {
@@ -7304,6 +7621,10 @@ async function handleApiRequest(req, res, url) {
     for (const it of owned) {
       for (const f of [it.file, it.upscaled, it.sourceFile, ...(it.composites || []).map((composite) => composite.file)]) await toTrash(IMAGES, f);
       for (const v of it.videos || []) await toTrash(VIDEOS, v.file);
+      for (const download of it.downloads || []) {
+        await toTrash(VIDEOS, download.file);
+        await toTrash(IMAGES, download.previewFile);
+      }
     }
     db.items = db.items.filter((it) => it.profileId !== target.id);
     db.folders = db.folders.filter((f) => f.profileId !== target.id);
@@ -7330,6 +7651,410 @@ async function handleApiRequest(req, res, url) {
   if (!profile && route !== '/api/meta') {
     return json(res, 401, { error: 'Sign in to continue', code: 'auth' });
   }
+
+  if (route === '/api/license' || route.startsWith('/api/license/')) {
+    res.setHeader('Cache-Control', 'no-store');
+    const requestError = require('./lib/app-license-request').licenseRequestError(req, {
+      mobileUrl: desktopMobile?.status()?.url || '', ownerHasPin: !!db.profiles[0]?.pinHash, loopback: isLoopbackRequest(req),
+    });
+    if (requestError) { req.resume(); return json(res, 403, requestError); }
+    const owner = profile.id === db.profiles[0]?.id;
+    if (route === '/api/license' && req.method === 'GET') return json(res, 200, appLicensing.status(owner));
+    if (!owner) return json(res, 403, { error: 'Only the owner can manage this computer’s license.', code: 'license_owner' });
+    try {
+      if (route === '/api/license/plans' && req.method === 'GET') return json(res, 200, await appLicensing.loadCatalog());
+      if (req.method !== 'POST') return json(res, 404, { error: 'License action not found.' });
+      const body = await readJsonBody(req);
+      if (!body || typeof body !== 'object' || Array.isArray(body)) return json(res, 400, { error: 'Send a JSON license request.' });
+      const actions = {
+        '/api/license/checkout': () => appLicensing.checkout(body.plan),
+        '/api/license/activate': () => appLicensing.activate(body.licenseKey),
+        '/api/license/refresh': () => appLicensing.refresh(),
+        '/api/license/cancel-checkout': () => appLicensing.clearCheckout(),
+        '/api/license/manage': () => appLicensing.manage(),
+        '/api/license/copy-key': () => appLicensing.copyKey(),
+        '/api/license/deactivate': () => appLicensing.deactivate(),
+      };
+      if (!Object.hasOwn(actions, route)) return json(res, 404, { error: 'License action not found.' });
+      return json(res, 200, await actions[route]());
+    } catch (error) {
+      return json(res, error.code === 'license_offline' ? 503 : error.code === 'license_busy' ? 409 : 400,
+        { error: error.message, code: error.code || 'license_service' });
+    }
+  }
+  if (requiresLicense(req.method, route) && !await appLicensing.checkAccess()) {
+    req.resume();
+    return json(res, 402, { error: 'Choose a Mix Studio license to keep generating. Your library and downloads are still available.',
+      code: 'license_required', license: appLicensing.status(profile.id === db.profiles[0]?.id) });
+  }
+
+  // A face-picker fetch may finish after another tab switches the signed cookie.
+  // Bind its later upload/save to the profile that selected the source bytes.
+  if (req.method === 'POST' && ['/api/upload', '/api/faces'].includes(route)
+    && req.headers['x-mix-profile-id'] !== undefined && req.headers['x-mix-profile-id'] !== profile.id) {
+    req.resume();
+    return json(res, 409, { error: 'Your profile changed. Choose the file again.', code: 'profile_changed' });
+  }
+
+  if (route === '/api/hardware/status' && req.method === 'GET') {
+    return json(res, 200, await hardwareProfiler.status());
+  }
+  const queueHardware = route === '/api/queue' && req.method === 'GET' && url.searchParams.get('hardware') === '1'
+    ? { hardware: await hardwareProfiler.status() } : {};
+
+  if (nativeStudio) {
+    if (route === '/api/native/performance' && req.method === 'GET') {
+      return json(res, 200, { ...nativePerformance.status(), memoryPolicy: nativeEngine.status().capabilities?.memoryPolicy || null,
+        owner: profile.id === db.profiles[0]?.id, busy: nativeStudio.busy() || nativeModelDownloads.busy() || nativeEngine.status().changingMemory });
+    }
+    if (route === '/api/native/performance' && req.method === 'POST') {
+      if (profile.id !== db.profiles[0]?.id) return json(res, 403, { error: 'Only the owner can change shared GPU memory settings.' });
+      const body = await readJsonBody(req);
+      if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).some((key) => key !== 'memoryMode')) return json(res, 400, { error: 'Choose a supported GPU memory mode.' });
+      const mode = require('./lib/native-performance').modeValue(body.memoryMode);
+      if (nativeStudio.busy() || nativeModelDownloads.busy()) return json(res, 409, { error: 'Wait for generation and model setup to finish before changing GPU memory settings.' });
+      try { await nativeEngine.setMemoryMode(mode, (next) => nativePerformance.save(next)); }
+      catch (error) { if (error.code === 'native_busy') error.status = 409; throw error; }
+      return json(res, 200, { ...nativePerformance.status(), memoryPolicy: null, owner: true, busy: false });
+    }
+    if (route === '/api/native/release-memory' && req.method === 'POST') {
+      if (profile.id !== db.profiles[0]?.id) return json(res, 403, { error: 'Only the owner can unload shared Studio models.' });
+      const body = await readJsonBody(req);
+      if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).length) return json(res, 400, { error: 'This action does not accept model or process selections.' });
+      if (nativeStudio.busy() || nativeModelDownloads.busy()) return json(res, 409, { error: 'Wait for generation and model setup to finish before unloading models.' });
+      try { await nativeEngine.releaseMemory(); }
+      catch (error) { if (error.code === 'native_busy') error.status = 409; throw error; }
+      return json(res, 200, { ...nativePerformance.status(), memoryPolicy: null, owner: true, busy: false });
+    }
+    if (route === '/api/depth-preview' && req.method === 'POST') {
+      const body = await readJsonBody(req);
+      if (nativeModelDownloads.busy()) return json(res, 409, { error: 'Wait for model setup to finish before previewing depth.' });
+      const controller = new AbortController();
+      const disconnected = () => { if (!res.writableEnded) controller.abort(new Error('Depth preview was cancelled.')); };
+      res.once('close', disconnected);
+      const timer = setTimeout(() => controller.abort(new Error('Depth preview timed out.')), 480000);
+      timer.unref();
+      try {
+        const result = await withNativeInputAccess(req, () => nativeStudio.depthPreview(body, profile.id, { signal: controller.signal }));
+        if (!res.destroyed) {
+          res.writeHead(200, { 'Content-Type': 'image/png', 'Cache-Control': 'private, no-store', 'Content-Length': result.bytes.length });
+          res.end(result.bytes);
+        }
+      } catch (error) { if (!res.destroyed) throw error; }
+      finally { clearTimeout(timer); res.off('close', disconnected); }
+      return;
+    }
+    if (route === '/api/edit-mask/sam3' && req.method === 'POST') {
+      const body = await readJsonBody(req);
+      if (nativeModelDownloads.busy()) return json(res, 409, { error: 'Wait for model setup to finish before using Smart Select.' });
+      const controller = new AbortController();
+      const disconnected = () => { if (!res.writableEnded) controller.abort(new Error('Smart Select was cancelled.')); };
+      res.once('close', disconnected);
+      const timer = setTimeout(() => controller.abort(new Error('Smart Select timed out. Try a smaller image or unload unused models.')), 480000);
+      timer.unref();
+      try {
+        const result = await withNativeInputAccess(req, () => nativeStudio.smartMask(body, profile.id, { signal: controller.signal }));
+        if (!res.destroyed) return json(res, 200, result);
+      } catch (error) {
+        if (!res.destroyed) {
+          if (profile.id !== db.profiles[0]?.id && !['smart_mask_invalid', 'model_missing', 'cancelled'].includes(error.code)) {
+            console.error('[native-smart-mask]', error);
+            throw Object.assign(new Error(error.status === 404 ? 'The source image is unavailable in this profile.'
+              : 'Smart Select failed. Ask the owner to check the desktop engine log for details.'), { status: error.status === 404 ? 404 : 500, code: 'smart_mask_failed' });
+          }
+          throw error;
+        }
+      } finally { clearTimeout(timer); res.off('close', disconnected); }
+      return;
+    }
+    if (route === '/api/video/export-alpha/status' && req.method === 'GET') {
+      if (url.searchParams.getAll('jobId').length !== 1 || !nativeExportRecovery.validId(url.searchParams.get('jobId')))
+        return json(res, 400, { error: 'Choose a valid export job.' });
+      const visibleItemIds = new Set(galleryView(db, isPrivateUnlocked(req)).items.filter(item => item.profileId === profile.id).map(item => item.id));
+      const result = await nativeExportRecovery.exportStatus({ jobId: url.searchParams.get('jobId'), profileId: profile.id,
+        items: db.items, visibleItemIds, jobs: nativeStudio.status(profile.id).jobs, contexts: nativeUiJobs,
+        resolveFile: nativeExportFile, describe: nativeExportDescriptor });
+      res.setHeader('Cache-Control', 'private, no-store');
+      return json(res, 200, result);
+    }
+    if (['/api/video/export-alpha', '/api/video/export-alpha/download'].includes(route) && req.method === 'GET') {
+      const item = visibleNativeGalleryItem(profile.id, isPrivateUnlocked(req), url.searchParams.get('id'));
+      const entry = item && nativeExportRecords(item).find((value) => value.id === url.searchParams.get('downloadId'));
+      const media = item && await nativeExportFile(item, entry);
+      if (!media) return json(res, 404, { error: 'Download not found in this profile.' });
+      const download = nativeExportDescriptor(item, entry, media.bytes);
+      if (route.endsWith('/download')) {
+        res.setHeader('Content-Disposition', mediaFilename.disposition(download.filename));
+        res.setHeader('Cache-Control', 'private, no-store');
+        return serveFile(res, media.file, req.headers.range);
+      }
+      return json(res, 200, { download });
+    }
+    if (['/api/video/upscale', '/api/video/alpha', '/api/video/interpolate', '/api/video/export-alpha'].includes(route) && req.method === 'POST') {
+      const body = await readJsonBody(req);
+      const source = visibleNativeGalleryItem(profile.id, isPrivateUnlocked(req), body.id);
+      const video = source?.videos?.find((entry) => entry.id === body.videoId);
+      if (!source || !video) return json(res, 404, { error: 'Video not found in this profile.' });
+      const info = video.info || {};
+      const params = nativeUiCompat.legacyRequest(route, body, modelLibrary.snapshot(), source, { externalPromptAi: nativePromptAi.status().configured });
+      const exportPair = route === '/api/video/export-alpha' ? require('./lib/video-finishing').alphaExportSource(source, body.videoId, body.format, body.sourceVideoId) : null;
+      if (exportPair) {
+        for (const entry of nativeExportRecords(source)) {
+          if (entry.info.format === body.format && entry.info.alphaMatteId === exportPair.matte.id
+            && entry.info.sourceVideoId === exportPair.source.id && (body.format !== 'webm' || entry.info.quality === params.quality)
+            && (body.format !== 'gif' || (entry.info.gifSize || 'original') === params.gifSize)) {
+            const media = await nativeExportFile(source, entry);
+            if (media) return json(res, 200, { download: nativeExportDescriptor(source, entry, media.bytes) });
+          }
+        }
+        const pending = [...nativeUiJobs.entries()].find(([, entry]) => entry.kind === 'export' && entry.profileId === profile.id
+          && entry.itemId === source.id && entry.sourceVideoId === exportPair.source.id && entry.alphaMatteId === exportPair.matte.id && entry.format === body.format
+          && entry.quality === params.quality && entry.gifSize === params.gifSize);
+        if (pending) return json(res, 200, { jobId: pending[0] });
+      }
+      if (nativeModelDownloads.busy()) return json(res, 409, { error: 'Wait for model setup to finish.' });
+      const exportKey = exportPair && JSON.stringify([profile.id, source.id, exportPair.source.id, exportPair.matte.id, body.format, params.quality, params.gifSize]);
+      if (exportKey && nativeExportPreparations.has(exportKey)) return json(res, 200, await nativeExportPreparations.get(exportKey));
+      let queuedId;
+      try {
+        const preparation = withNativeInputAccess(req, () => nativeStudio.generate(params, profile.id, { onQueued({ jobId }) {
+          queuedId = jobId;
+          nativeUiJobs.set(jobId, { profileId: profile.id, queuedAt: Date.now(), kind: exportPair ? 'export' : 'video', label: route === '/api/video/alpha' ? 'Alpha matte' : route === '/api/video/interpolate' ? 'Frame interpolation' : exportPair ? 'Transparent download' : body.engine === 'rtx' ? 'RTX video upscale' : 'SeedVR2 video upscale',
+            itemId: source.id, videoId: exportPair?.original.id || video.id, originalVideoInfo: { ...(exportPair?.source.info || info) },
+            ...(exportPair ? { alphaMatteId: exportPair.matte.id, sourceVideoId: exportPair.source.id, format: body.format, quality: params.quality, gifSize: params.gifSize } : {}), thumbnail: '/images/' + encodeURIComponent(source.file) });
+        } }));
+        if (exportKey) nativeExportPreparations.set(exportKey, preparation);
+        const result = await preparation;
+        broadcast('queueChanged', { profileId: profile.id });
+        return json(res, 200, result);
+      } catch (error) { if (queuedId) nativeUiJobs.delete(queuedId); throw error; }
+      finally { if (exportKey) nativeExportPreparations.delete(exportKey); }
+    }
+    if (route === '/api/native/estimate' && req.method === 'POST') {
+      const body = await readJsonBody(req);
+      if (!['/api/generate', '/api/animate', '/api/upscale', '/api/video/upscale', '/api/video/alpha', '/api/video/interpolate'].includes(body.route)) return json(res, 400, { error: 'Choose an image, video, or processing estimate.' });
+      await modelLibraryReady; await modelLibrary.refreshIfChanged();
+      const request = body.request || {};
+      const source = request.id && visibleNativeGalleryItem(profile.id, isPrivateUnlocked(req), request.id);
+      if (request.id && !source) return json(res, 404, { error: 'Image not found in this profile.' });
+      if (['/api/video/upscale', '/api/video/alpha', '/api/video/interpolate'].includes(body.route) && !source?.videos?.some((video) => video.id === request.videoId)) return json(res, 404, { error: 'Video not found in this profile.' });
+      const params = nativeUiCompat.legacyRequest(body.route, request, modelLibrary.snapshot(), source, { externalPromptAi: nativePromptAi.status().configured });
+      return json(res, 200, await withNativeInputAccess(req, () => nativeStudio.estimate(params, profile.id)));
+    }
+    if (['/api/generate', '/api/animate', '/api/upscale'].includes(route) && req.method === 'POST') {
+      if (nativeModelDownloads.busy()) return json(res, 409, { error: 'Wait for model setup to finish, or pause its download.' });
+      const body = await readJsonBody(req);
+      if (nativeModelDownloads.busy()) return json(res, 409, { error: 'Wait for model setup to finish, or pause its download.' });
+      await modelLibraryReady; await modelLibrary.refreshIfChanged();
+      const source = body.id && visibleNativeGalleryItem(profile.id, isPrivateUnlocked(req), body.id);
+      if (body.id && !source) return json(res, 404, { error: 'Image not found in this profile.' });
+      if (body.sourceItemId && !visibleNativeGalleryItem(profile.id, isPrivateUnlocked(req), body.sourceItemId)) return json(res, 404, { error: 'Source image not found in this profile.' });
+      const params = nativeUiCompat.legacyRequest(route, body, modelLibrary.snapshot(), source, { externalPromptAi: nativePromptAi.status().configured });
+      let queuedId;
+      let result;
+      try {
+        result = await withNativeInputAccess(req, () => nativeStudio.generate(params, profile.id, { onQueued({ jobId }) {
+          queuedId = jobId;
+          nativeUiJobs.set(jobId, { profileId: profile.id, queuedAt: Date.now(), kind: route === '/api/animate' ? 'video' : route === '/api/upscale' ? 'upscale' : 'image',
+            label: params.prompt?.slice(0, 100) || 'Image upscale', itemId: source?.id, sourceItemId: body.sourceItemId,
+            thumbnail: source?.file ? '/images/' + encodeURIComponent(source.file) : null, folder: body.folder,
+            maskMetadata: body.maskImageName ? {
+              editMaskMode: ['brush', 'box', 'smart'].includes(body.editMaskMode) ? body.editMaskMode : 'brush',
+              editMaskFeather: clampInt(body.editMaskFeather, 0, 64, 0), editMaskInvert: body.editMaskInvert === true,
+            } : undefined,
+            outpaintMaskOffset: body.editOutpaint ? clampInt(body.editOutpaintMaskOffset, -15, 15, 0) : undefined,
+            promptTemplate: String(body.promptTemplate || '').trim().slice(0, 8000) || undefined,
+            promptPresets: normalizePromptPresets(body.promptPresets, [body.promptTemplate, params.prompt].filter(Boolean).join('\n')) });
+        } }));
+      } catch (error) { if (queuedId) nativeUiJobs.delete(queuedId); throw error; }
+      broadcast('queueChanged', { profileId: profile.id });
+      return json(res, 200, result);
+    }
+    if (route === '/api/image-composite' && req.method === 'POST') {
+      const body = await readJsonBody(req);
+      const helper = require('./lib/native-image-composite');
+      const visible = () => galleryView(db, isPrivateUnlocked(req)).items.filter((item) => item.profileId === profile.id);
+      const plan = helper.planComposite(body, visible());
+      const key = JSON.stringify([profile.id, plan.type, plan.rootId, plan.sources]);
+      const pending = [...nativeUiJobs].find(([, context]) => context.compositeKey === key);
+      if (pending) return json(res, 200, { jobId: pending[0] });
+      if (!nativeCompositePreparations.has(key)) {
+        const task = (async () => {
+          const prepared = await helper.prepareComposite(plan, IMAGES, visible());
+          const current = helper.planComposite(body, visible());
+          if (JSON.stringify(current.sources) !== JSON.stringify(plan.sources)) throw Object.assign(new Error('A source image changed. Build the comparison again.'), { status: 409 });
+          if (prepared.existing) return { existing: true, item: prepared.root, composite: prepared.existing };
+          if (nativeModelDownloads.busy() || desktopControl?.isLocked() || appUpdateRunning) throw Object.assign(new Error('Wait for model setup or the app update to finish.'), { status: 409 });
+          let context;
+          return nativeStudio.composite({ images: prepared.images, layout: prepared.layout }, profile.id, {
+            onQueued({ jobId }) {
+              context = { profileId: profile.id, queuedAt: Date.now(), kind: 'imageComposite', label: plan.label,
+                itemId: plan.rootId, folder: plan.folder, compositeKey: key };
+              nativeUiJobs.set(jobId, context);
+            },
+            save(result) {
+              const saved = helper.attachComposite(db, plan, result);
+              context.savedItem = saved.item; context.composite = saved.composite;
+              pushHistory({ kind: 'composite', profileId: profile.id, itemId: saved.item.id, label: plan.label, durationMs: result.durationMs });
+              saveDb();
+              return saved.item;
+            },
+          });
+        })();
+        nativeCompositePreparations.set(key, task);
+        task.finally(() => nativeCompositePreparations.delete(key)).catch(() => {});
+      }
+      const result = await nativeCompositePreparations.get(key);
+      helper.planComposite(body, visible());
+      broadcast('queueChanged', { profileId: profile.id });
+      return json(res, 200, result);
+    }
+    if (route === '/api/composite' && req.method === 'POST') {
+      const body = await readJsonBody(req);
+      const helper = require('./lib/native-video-composite');
+      const visible = () => galleryView(db, isPrivateUnlocked(req)).items.filter((item) => item.profileId === profile.id);
+      const plan = helper.planVideoComposite(body, visible());
+      const authorizeDrive = () => withNativeInputAccess(req, () => resolveNativeInput(plan.driveVideoName, profile.id, 'video'));
+      await authorizeDrive();
+      helper.planVideoComposite(body, visible());
+      const key = 'video:' + profile.id + ':' + plan.comparisonKey;
+      const pending = [...nativeUiJobs].find(([, context]) => context.compositeKey === key);
+      if (pending) return json(res, 200, { jobId: pending[0] });
+      if (!nativeCompositePreparations.has(key)) {
+        const task = (async () => {
+          const prepared = await withNativeInputAccess(req, () => helper.prepareVideoComposite(plan, {
+            videosDir: VIDEOS, resolveInput: resolveNativeInput, visibleItems: visible(),
+          }));
+          const current = helper.planVideoComposite(body, visible());
+          if (current.comparisonKey !== plan.comparisonKey) throw Object.assign(new Error('The source video changed. Build the comparison again.'), { status: 409 });
+          if (prepared.existing) return prepared;
+          if (nativeModelDownloads.busy() || desktopControl?.isLocked() || appUpdateRunning) throw Object.assign(new Error('Wait for model setup or the app update to finish.'), { status: 409 });
+          let context, queuedId;
+          try {
+            return await nativeStudio.videoComposite(prepared, profile.id, {
+              onQueued({ jobId }) {
+                queuedId = jobId;
+                context = { profileId: profile.id, queuedAt: Date.now(), kind: 'video', label: plan.label,
+                  itemId: plan.itemId, compositeKey: key };
+                nativeUiJobs.set(jobId, context);
+              },
+              save(result) {
+                const saved = helper.attachVideoComposite(db, plan, result);
+                context.savedItem = saved.item;
+                pushHistory({ kind: 'video', profileId: profile.id, itemId: saved.item.id, label: plan.label, durationMs: result.durationMs });
+                saveDb();
+                return saved.item;
+              },
+            });
+          } catch (error) { if (queuedId) nativeUiJobs.delete(queuedId); throw error; }
+        })();
+        nativeCompositePreparations.set(key, task);
+        task.finally(() => nativeCompositePreparations.delete(key)).catch(() => {});
+      }
+      const result = await nativeCompositePreparations.get(key);
+      await authorizeDrive();
+      helper.planVideoComposite(body, visible());
+      broadcast('queueChanged', { profileId: profile.id });
+      return json(res, 200, result);
+    }
+    if (route === '/api/native/state' && req.method === 'GET') {
+      await modelLibraryReady;
+      await modelLibrary.refreshIfChanged();
+      return json(res, 200, nativePublicStatus(profile));
+    }
+    if (route === '/api/native/library' && req.method === 'POST') {
+      if (profile.id !== db.profiles[0]?.id) return json(res, 403, { error: 'Only the owner can change shared model locations.' });
+      if (nativeStudio.busy() || nativeModelDownloads.busy()) return json(res, 409, { error: 'Wait for generation to finish before changing the model library.' });
+      const body = await readJsonBody(req);
+      let snapshot;
+      if (nativeStudio.busy() || nativeModelDownloads.busy()) return json(res, 409, { error: 'Wait for generation or model setup to finish before changing the model library.' });
+      if (body.action === 'scan') snapshot = await modelLibrary.scan();
+      else if (body.action === 'addRoots') snapshot = await modelLibrary.addRoots(body.paths);
+      else if (body.action === 'addFiles') snapshot = await modelLibrary.addFiles(body.paths);
+      else if (body.action === 'removeRoot') snapshot = await modelLibrary.removeRoot(body.path);
+      else if (body.action === 'removeFile') snapshot = await modelLibrary.removeFile(body.path);
+      else if (body.action === 'downloadDir') snapshot = await modelLibrary.setDownloadDir(body.path);
+      else if (body.action === 'select') snapshot = await modelLibrary.select(body.role, body.id);
+      else return json(res, 400, { error: 'Choose a model library action.' });
+      return json(res, 200, snapshot);
+    }
+    if (route === '/api/native/generate' && req.method === 'POST') {
+      if (nativeModelDownloads.busy()) return json(res, 409, { error: 'Wait for model setup to finish, or pause its download.' });
+      const body = await readJsonBody(req);
+      if (body.engine === 'video_alpha_export') return json(res, 400, { error: 'Use the gallery transparent export action so the original and matte are verified together.', code: 'alpha_export_lineage_required' });
+      if (nativeModelDownloads.busy()) return json(res, 409, { error: 'Wait for model setup to finish, or pause its download.' });
+      return json(res, 200, await withNativeInputAccess(req, () => nativeStudio.generate(body, profile.id)));
+    }
+    if (route.startsWith('/api/native/downloads/') && req.method === 'POST') {
+      if (profile.id !== db.profiles[0]?.id) return json(res, 403, { error: 'Only the owner can download shared models.' });
+      const body = await readJsonBody(req);
+      if (route === '/api/native/downloads/cancel') return json(res, 200, await nativeModelDownloads.cancel());
+      if (nativeStudio.busy()) return json(res, 409, { error: 'Wait for generation to finish before changing models.' });
+      if (route === '/api/native/downloads/access') {
+        return json(res, 200, { ...nativeModelDownloads.configureAccess(body), profileId: profile.id });
+      }
+      if (route === '/api/native/downloads/plan') {
+        const setup = require('./lib/native-model-setup').modelSetupRequest(body);
+        return json(res, 200, { ...await nativeModelDownloads.plan(setup.engine, setup.options, setup.review), profileId: profile.id });
+      }
+      if (route === '/api/native/downloads/start') return json(res, 202, nativeModelDownloads.start(String(body.planId || '')));
+      return json(res, 404, { error: 'Unknown model download action.' });
+    }
+    if (route === '/api/native/model' && req.method === 'POST') {
+      if (profile.id !== db.profiles[0]?.id) return json(res, 403, { error: 'Only the owner can install shared models.' });
+      if (nativeModelDownloads.busy()) return json(res, 409, { error: 'Wait for the current model download.' });
+      const body = await readJsonBody(req);
+      if (nativeModelDownloads.busy()) return json(res, 409, { error: 'Wait for the current model download.' });
+      if (body.cancel === true) await nativeStudio.cancelModel();
+      else if (body.engine === 'klein4') nativeStudio.installModel();
+      else return json(res, 400, { error: 'Add existing models through Models and storage. Optional downloads require an explicit model choice.' });
+      return json(res, 202, nativePublicStatus(profile));
+    }
+    if (['/api/native/cancel', '/api/queue/cancel'].includes(route) && req.method === 'POST') {
+      const body = await readJsonBody(req);
+      const preparation = externalPromptPreflights.get(String(body.jobId || ''));
+      if (preparation?.native && preparation.profileId === profile.id) preparation.controller.abort();
+      else await nativeStudio.cancel(String(body.jobId || ''), profile.id);
+      broadcast('status', { profileId: profile.id, jobId: String(body.jobId || ''), text: 'Cancel requested…' });
+      return json(res, 200, { ok: true, cancelling: true });
+    }
+    if (['/api/interrupt', '/api/queue/reset'].includes(route) && req.method === 'POST') {
+      const owned = nativeStudio.status(profile.id).jobs;
+      await Promise.all(owned.map((job) => nativeStudio.cancel(job.id, profile.id)));
+      for (const entry of externalPromptPreflights.values()) if (entry.native && entry.profileId === profile.id) entry.controller.abort();
+      for (const job of owned) broadcast('status', { profileId: profile.id, jobId: job.id, text: 'Cancel requested…' });
+      return json(res, 200, { ok: true, cancelling: owned.length });
+    }
+    if (route === '/api/queue') {
+      const unlocked = isPrivateUnlocked(req);
+      const visibleIds = new Set(galleryView(db, unlocked).items.filter((item) => item.profileId === profile.id).map((item) => item.id));
+      const hiddenIds = new Set(db.items.filter((item) => item.profileId === profile.id && !visibleIds.has(item.id)).map((item) => item.id));
+      const privateFolders = new Set(unlocked ? [] : db.folders.filter((folder) => folder.locked).map((folder) => folder.id));
+      const contexts = new Map([...nativeUiJobs].map(([id, context]) => [id,
+        hiddenIds.has(context.itemId) || hiddenIds.has(context.sourceItemId) || privateFolders.has(context.folder)
+          ? { ...context, label: 'Private generation', thumbnail: null } : context]));
+      const promptPreparing = [...externalPromptPreflights.values()].filter((entry) => entry.native && entry.profileId === profile.id)
+        .map((entry) => ({ jobId: entry.jobId, kind: 'enhance', label: 'Prompt assistance', phase: 'preparing', nativePrompt: true, owned: true, cancellable: true,
+          queuedAt: entry.queuedAt, startedAt: entry.queuedAt, elapsedMs: Math.max(0, Date.now() - entry.queuedAt), thumbnail: null }));
+      const exportCompletions = await nativeExportRecovery.exportCompletions({ profileId: profile.id, items: db.items,
+        visibleItemIds: visibleIds, resolveFile: nativeExportFile });
+      const snapshot = nativeUiCompat.nativeQueue(nativePublicStatus(profile), contexts,
+        db.history.filter((entry) => entry.profileId === profile.id && !hiddenIds.has(entry.itemId)).slice(0, 20).map((entry) => {
+          const item = db.items.find((candidate) => candidate.id === entry.itemId && candidate.profileId === profile.id);
+          return { ...entry, thumbnail: item?.file ? '/images/' + encodeURIComponent(item.upscaled || item.file) : null };
+        }));
+      for (const row of [...snapshot.running, ...snapshot.pending]) if (nativeUiJobs.get(row.jobId)?.kind === 'export') row.operation = 'export';
+      return json(res, 200, { ...snapshot, profileId: profile.id, exportCompletions, preparing: promptPreparing, ...queueHardware });
+    }
+    if (route === '/api/queue/reorder') return json(res, 409, { error: 'Native jobs run in submission order.', code: 'native_unsupported' });
+    if (['/api/motionprompt', '/api/imageprompt', '/api/prompt/revise', '/api/prompt/revise/status', '/api/prompt/revise/cancel', '/api/prompt/provider/test'].includes(route)) {
+      return handleNativePromptRoute(req, res, url, route, profile);
+    }
+    if ((MANAGED_GENERATION_ROUTES.has(route) && route !== '/api/upload')
+      || /^\/api\/(?:comfy|dependencies|setup|smart|director|splats|h3|models\/cleanup|debug|prompt\/local-model)(?:\/|$)/.test(route)) {
+      return json(res, 409, { error: 'This workflow is not yet available in the native engine.', code: 'native_unsupported' });
+    }
+  } else if (route.startsWith('/api/native/')) return json(res, 409, { error: 'Choose the native engine in desktop setup.', code: 'native_disabled' });
 
   if (route.startsWith('/api/splats')) return await splatService.handle(req, res, url);
   if (req.method === 'POST' && splatService.busy() && (MANAGED_GENERATION_ROUTES.has(route) || ['/api/update', '/api/app/restart'].includes(route) || route.startsWith('/api/dependencies/') || route.startsWith('/api/smart/') || route.startsWith('/api/setup/') || route.startsWith('/api/comfy/'))) {
@@ -7370,7 +8095,7 @@ async function handleApiRequest(req, res, url) {
   }
   // Hold cleanup while a request is preparing/submitting work, even before it
   // enters the tracked queue. Reads (including gallery browsing) never start it.
-  if (req.method === 'POST') {
+  if (!nativeStudio && req.method === 'POST') {
     const done = comfyLifecycle.reserve();
     req.releaseComfyLifecycle = done;
     try {
@@ -7802,6 +8527,10 @@ async function handleApiRequest(req, res, url) {
     try {
       const app = readAppRelease(ROOT);
       const channel = appReleaseChannel;
+      if (RUNTIME.update.provider === 'desktop') return json(res, 200, {
+        channel, installedVersion: app.version, latest: null, updateAvailable: false,
+        updater: 'desktop', message: 'Check for application updates in the Mix Studio desktop window.',
+      });
       if (channel === 'development') return json(res, 200, { channel, installedVersion: app.version, latest: null, updateAvailable: false });
       return json(res, 200, { ...await selectedReleaseChecker(channel).check(app.version), channel });
     } catch (error) {
@@ -7836,6 +8565,7 @@ async function handleApiRequest(req, res, url) {
 
   if (route === '/api/update/channel' && req.method === 'POST') {
     if (!isAdmin()) return json(res, 403, { error: 'Only the owner can change the update channel' });
+    if (RUNTIME.update.provider === 'desktop') return json(res, 409, { error: 'Manage application updates in the Mix Studio desktop window.', code: 'desktop_updater' });
     if (appUpdateRunning) return json(res, 409, { error: 'An update is running' });
     if (process.env.MIXBOX_RELEASE_CHANNEL) return json(res, 409, { error: 'The update channel is managed by MIXBOX_RELEASE_CHANNEL' });
     const body = await readJsonBody(req);
@@ -7858,6 +8588,7 @@ async function handleApiRequest(req, res, url) {
 
   if (route === '/api/update' && req.method === 'POST') {
     if (!isAdmin()) return json(res, 403, { error: 'Only the owner profile can update Mix Studio' });
+    if (RUNTIME.update.provider === 'desktop') return json(res, 409, { error: 'Check for updates in the Mix Studio desktop window.', code: 'desktop_updater' });
     if (appUpdateRunning) return json(res, 409, { error: 'A Mix Studio update is already running', code: 'app_updating' });
     appUpdateRunning = true;
     let keepMaintenanceUntilRestart = false;
@@ -7953,6 +8684,7 @@ async function handleApiRequest(req, res, url) {
   }
 
   if (route === '/api/settings' && req.method === 'GET') {
+    if (nativeStudio) return json(res, 200, nativePromptSettings(isAdmin()));
     await getSetupHardwareInfo().catch(() => null);
     return json(res, 200, settingsResponse());
   }
@@ -8019,6 +8751,7 @@ async function handleApiRequest(req, res, url) {
     return json(res, 200, await setupStatusPayload(url.searchParams.has('refresh')));
   }
   if (route === '/api/mobile-access/enable-https' && req.method === 'POST') {
+    if (RUNTIME.installMode === 'desktop') return json(res, 409, { error: 'Use the private Tailscale address shown in desktop setup.', code: 'desktop_mobile_direct' });
     if (!isAdmin()) return json(res, 403, { error: 'Only the owner profile can configure phone access' });
     try {
       await enableTailscaleHttps(PORT);
@@ -8144,6 +8877,7 @@ async function handleApiRequest(req, res, url) {
     return json(res, 202, { ok: true, install: comfySetupState });
   }
   if (route === '/api/hardware' && req.method === 'GET') {
+    if (nativeStudio) return json(res, 409, { error: 'Native hardware setup is managed by the desktop application.', code: 'native_unsupported' });
     try {
       const force = url.searchParams.get('refresh') === '1';
       const hardware = await getSetupHardwareInfo(force);
@@ -8182,7 +8916,28 @@ async function handleApiRequest(req, res, url) {
     }
   }
   if (route === '/api/settings' && req.method === 'POST') {
+    if (nativeStudio) {
+      if (!isAdmin()) return json(res, 403, { error: 'Only the owner profile can change shared gallery settings.' });
+      const body = await readJsonBody(req);
+      if (!body || typeof body !== 'object' || Array.isArray(body)) return json(res, 400, { error: 'Provide shared gallery settings.' });
+      if (!isAdmin()) return json(res, 403, { error: 'Only the owner profile can change shared gallery settings.' });
+      if (Object.keys(body).some((key) => !['galleryPassword', 'smartFilenames', ...require('./lib/native-prompt-ai').SETTING_KEYS].includes(key))) {
+        return json(res, 409, { error: 'Use Models and storage to configure native models. Only gallery preferences and external Prompt AI settings are saved here.', code: 'native_unsupported' });
+      }
+      if (Object.hasOwn(body, 'galleryPassword') && (typeof body.galleryPassword !== 'string' || !body.galleryPassword.trim() || body.galleryPassword.trim().length > 256)) {
+        return json(res, 400, { error: 'Choose a gallery password between 1 and 256 characters.' });
+      }
+      if (Object.hasOwn(body, 'smartFilenames') && typeof body.smartFilenames !== 'boolean') return json(res, 400, { error: 'Smart filenames must be on or off.' });
+      settings = require('./lib/native-prompt-ai').applySettings(settings, body);
+      if (Object.hasOwn(body, 'galleryPassword')) settings.galleryPassword = body.galleryPassword.trim();
+      if (Object.hasOwn(body, 'smartFilenames')) settings.smartFilenames = body.smartFilenames;
+      saveJsonSync(SETTINGS_FILE, settings);
+      return json(res, 200, nativePromptSettings(true));
+    }
     const body = await readJsonBody(req);
+    if (RUNTIME.installMode === 'desktop' && typeof body.comfyUrl === 'string' && body.comfyUrl.trim() !== settings.comfyUrl) {
+      return json(res, 409, { error: 'Change the generation connection in Setup and Updates.', code: 'desktop_connection' });
+    }
     if (typeof body.externalLlmOllamaUrl === 'string' && body.externalLlmOllamaUrl.trim()) {
       try { body.externalLlmOllamaUrl = normalizeOllamaUrl(body.externalLlmOllamaUrl); }
       catch (error) { return json(res, 400, { error: String(error.message || error) }); }
@@ -8254,8 +9009,15 @@ async function handleApiRequest(req, res, url) {
   }
 
   if (route === '/api/meta') {
+    if (nativeStudio) {
+      await modelLibraryReady; await modelLibrary.refreshIfChanged();
+      return json(res, 200, nativeUiCompat.nativeMetadata(profile ? nativePublicStatus(profile) : { backend: 'native', engine: 'krea2' },
+        { ...readAppRelease(ROOT), updater: RUNTIME.update.provider, instanceId: SERVER_INSTANCE_ID }, profile ? db.loraThumbs : {}));
+    }
     const app = Object.assign(readAppRelease(ROOT), { instanceId: SERVER_INSTANCE_ID });
-    app.revision = await gitCommand(ROOT, ['rev-parse', '--short=12', 'HEAD'], { gitExecutable: RUNTIME.update.gitExecutable }).then((value) => value.trim()).catch(() => '');
+    app.updater = RUNTIME.update.provider;
+    app.revision = RUNTIME.update.provider === 'desktop' ? ''
+      : await gitCommand(ROOT, ['rev-parse', '--short=12', 'HEAD'], { gitExecutable: RUNTIME.update.gitExecutable }).then((value) => value.trim()).catch(() => '');
     app.channel = appReleaseChannel;
     try {
       const info = await getObjectInfo(url.searchParams.has('refresh'));
@@ -8441,11 +9203,18 @@ async function handleApiRequest(req, res, url) {
     if (catalogedAsset && catalogedAsset.deletedAt) {
       return json(res, 404, { error: 'This uploaded asset was deleted' });
     }
+    if (nativeStudio && !catalogedAsset) {
+      const galleryId = nativeUiCompat.galleryInputId(name);
+      const item = galleryId && visibleNativeGalleryItem(req.profile.id, isPrivateUnlocked(req), galleryId);
+      if (item?.file && path.basename(item.file) === item.file) return serveFile(res, path.join(IMAGES, item.file), req.headers.range);
+      return json(res, 404, { error: 'Reference image not found in this profile.' });
+    }
     const local = inputAssetPath(INPUTS, name);
     try {
       await fsp.access(local);
       return serveFile(res, local, req.headers.range);
     } catch { /* older inputs fall back to ComfyUI */ }
+    if (nativeStudio) return json(res, 404, { error: 'Reference image is no longer available.' });
     const parts = name.split('/');
     const fn = parts.pop();
     const sub = parts.join('/');
@@ -8484,14 +9253,14 @@ async function handleApiRequest(req, res, url) {
     try {
       await receiveInputFile(req, temporary, MAX_INPUT_BYTES);
       const [comfyName, hasAudio] = await Promise.all([
-        uploadFileToComfy(temporary, name),
+        nativeStudio ? Promise.resolve(name) : uploadFileToComfy(temporary, name),
         detectAudioStreamFile(temporary, orig),
       ]);
       const durable = inputAssetPath(INPUTS, comfyName);
       await fsp.unlink(durable).catch(() => {});
       await fsp.rename(temporary, durable);
       let asset = null;
-      if (req.headers['x-asset-catalog'] === '1') {
+      if (nativeStudio || req.headers['x-asset-catalog'] === '1') {
         const stat = await fsp.stat(durable);
         asset = {
           id: uid(),
@@ -9552,6 +10321,8 @@ async function handleApiRequest(req, res, url) {
 
   if (route === '/api/animate' && req.method === 'POST') {
     const body = await readJsonBody(req);
+    const finishing = require('./lib/video-finishing').normalizeVideoFinishing(body.videoFinishing);
+    if (finishing?.alphaMatte || finishing?.upscale === 'rtx') return json(res, 409, { error: 'Automatic video finishing is available with the native engine. Existing ComfyUI videos can still use the individual Process actions.', code: 'native_finishing_required' });
     const engine = ['ltx25', 'h3', 'wan', 'wan-animate2', 'eros', 'scail', 'ltx-edit'].includes(body.engine) ? body.engine : 'ltx';
     const wanAnimate2 = engine === 'wan-animate2';
     const h3Mode = engine === 'h3' && ['reference', 'replace'].includes(body.h3Mode)
@@ -10481,6 +11252,48 @@ async function handleApiRequest(req, res, url) {
     });
   }
 
+  if (route === '/api/video/export-alpha' && req.method === 'POST') {
+    return json(res, 409, { error: 'Transparent video export requires the native desktop engine.', code: 'native_export_required' });
+  }
+  if (route === '/api/video/alpha' && req.method === 'POST') {
+    const body = await readJsonBody(req);
+    const item = galleryView(db, isPrivateUnlocked(req)).items.find((it) => it.id === body.id && it.profileId === req.profile.id);
+    if (!item) return json(res, 404, { error: 'Item not found' });
+    const entry = (item.videos || []).find((v) => v.id === body.videoId);
+    if (!entry) return json(res, 404, { error: 'Video not found' });
+    const objectInfo = await getObjectInfo(true);
+    const readiness = ltx25Alpha.alphaReadiness(objectInfo, settings);
+    if (!readiness.ready) return json(res, 409, {
+      error: 'Install LTX 2.5 Alpha Gen in Generation setup first. The base model and Alpha Gen adapter both require accepted Hugging Face access.',
+      code: 'ltx25_alpha_setup_required', component: 'ltx25alpha', ...readiness,
+    });
+    let temporaryDirectory;
+    try {
+      if (!videoExtensionFfmpeg) videoExtensionFfmpeg = await resolveFfmpegExecutable(RUNTIME);
+      temporaryDirectory = await fsp.mkdtemp(path.join(os.tmpdir(), 'mixstudio-alpha-'));
+      const prepared = path.join(temporaryDirectory, 'padded.mkv');
+      const plan = await ltx25Alpha.prepareAlphaVideo(path.join(VIDEOS, entry.file), prepared, videoExtensionFfmpeg);
+      const name = await uploadToComfy(await fsp.readFile(prepared), `ks_alpha_${crypto.randomUUID()}.mkv`);
+      const seed = 1234;
+      const graph = await filterInputs(ltx25Alpha.buildAlphaGraph(settings, name, plan, seed, objectInfo));
+      const videoInfo = {
+        engine: 'ltx25', processed: 'alpha', alphaMatte: true, parentVideoId: entry.id,
+        motionPrompt: 'Alpha matte', width: plan.width, height: plan.height,
+        frames: plan.frames, fps: plan.fps, seed, steps: 8, cfg: 1,
+        model: settings.ltx25AlphaUnet, alphaLora: settings.ltx25AlphaLora,
+      };
+      const pid = await queuePrompt(graph, { profileId: req.profile.id });
+      trackJob(pid, { kind: 'video', profileId: req.profile.id, itemId: item.id, graph, videoInfo });
+      ensureWs();
+      return json(res, 200, { jobId: pid });
+    } catch (error) {
+      if (error.status === 400) return json(res, 400, { error: error.message });
+      throw error;
+    } finally {
+      if (temporaryDirectory) await fsp.rm(temporaryDirectory, { recursive: true, force: true }).catch(() => {});
+    }
+  }
+
   if ((route === '/api/video/upscale' || route === '/api/video/interpolate') && req.method === 'POST') {
     const body = await readJsonBody(req);
     const item = db.items.find((it) => it.id === body.id && it.profileId === req.profile.id);
@@ -11287,6 +12100,7 @@ async function handleApiRequest(req, res, url) {
         upcoming,
         finalizing,
         downloads: activeDownloads,
+        ...queueHardware,
         health: await queueHealth(running, pending),
         history: db.history.filter((h) => h.profileId === req.profile.id).slice(0, 20).map((entry) => {
           const item = entry.itemId && db.items.find((candidate) => candidate.id === entry.itemId && candidate.profileId === req.profile.id);
@@ -11294,7 +12108,7 @@ async function handleApiRequest(req, res, url) {
         }),
       });
     } catch (e) {
-      return json(res, 200, { ok: false, error: String(e.message || e), preparing: [], running: [], pending: [], upcoming: [], finalizing: [], downloads: activeDownloads });
+      return json(res, 200, { ok: false, error: String(e.message || e), preparing: [], running: [], pending: [], upcoming: [], finalizing: [], downloads: activeDownloads, ...queueHardware });
     }
   }
 
@@ -11528,7 +12342,7 @@ async function handleApiRequest(req, res, url) {
       }
       try { await fsp.access(full); } catch { return json(res, 404, { error: 'A selected image file is unavailable' }); }
       const ext = path.extname(file) || '.png';
-      const base = generationFileStem(item, `generation-${index + 1}`).replace(/_/g, '-');
+      const base = mediaFilename.stem(item, { file, fallback: `generation-${index + 1}` });
       let name = `${base}${ext}`;
       let duplicate = 2;
       while (usedNames.has(name.toLowerCase())) name = `${base}-${duplicate++}${ext}`;
@@ -11561,7 +12375,7 @@ async function handleApiRequest(req, res, url) {
       if (items.length !== requestedIds.length) return json(res, 404, { error: 'One or more selected generations are unavailable' });
       for (const [index, item] of items.entries()) {
         const file = item.upscaled || item.file;
-        if (file) assets.push({ item, file, base: IMAGES, suffix: item.upscaled ? '_upscaled' : '_original', fallback: `generation-${index + 1}` });
+        if (file) assets.push({ item, file, base: IMAGES, fallback: `generation-${index + 1}` });
       }
     } else {
       const item = byId.get(String(body.id || ''));
@@ -11569,17 +12383,17 @@ async function handleApiRequest(req, res, url) {
       if (body.asset === 'video') {
         const video = (Array.isArray(item.videos) ? item.videos : []).find((entry) => entry.id === body.videoId);
         if (!video?.file) return json(res, 404, { error: 'Video not found' });
-        assets.push({ item, file: video.file, base: VIDEOS, suffix: `_video_${Math.max(1, item.videos.indexOf(video) + 1)}` });
+        assets.push({ item, media: video, file: video.file, base: VIDEOS });
       } else if (body.asset === 'composite') {
         const composite = (Array.isArray(item.composites) ? item.composites : []).find((entry) => entry.id === body.compositeId);
         if (!composite?.file) return json(res, 404, { error: 'Composite not found' });
-        assets.push({ item, file: composite.file, base: IMAGES, suffix: `_${String(composite.type || 'composite').replace(/[^a-z0-9]+/gi, '_')}` });
+        assets.push({ item, file: composite.file, base: IMAGES });
       } else {
         const useOriginal = body.variant === 'original';
         const useUpscaled = body.variant === 'upscaled' || (!useOriginal && item.upscaled);
         const file = useUpscaled ? item.upscaled : item.file;
         if (!file) return json(res, 404, { error: 'Image not found' });
-        assets.push({ item, file, base: IMAGES, suffix: useUpscaled ? '_upscaled' : '_original' });
+        assets.push({ item, file, base: IMAGES });
       }
     }
     const saved = [];
@@ -11589,8 +12403,9 @@ async function handleApiRequest(req, res, url) {
         if (source !== asset.base && !source.startsWith(asset.base + path.sep)) throw new Error('Invalid saved asset path');
         await fsp.access(source);
         const extension = path.extname(asset.file) || (asset.base === VIDEOS ? '.mp4' : '.png');
-        const stem = generationFileStem(asset.item, asset.fallback || `mix-studio-${index + 1}`);
-        const target = await copyToExportDirectory(source, settings.exportDir, `${stem}${asset.suffix}${extension}`);
+        const filename = mediaFilename.filename(asset.item, { media: asset.media, file: asset.file, extension,
+          fallback: asset.fallback || `mix-studio-${index + 1}` });
+        const target = await copyToExportDirectory(source, settings.exportDir, filename);
         saved.push(path.basename(target));
       }
       return json(res, 200, { ok: true, count: saved.length, files: saved, directory: settings.exportDir });
@@ -11801,6 +12616,24 @@ async function handleApiRequest(req, res, url) {
     const name = String(body.name || '').trim().slice(0, 40) || 'Face';
     const imageName = String(body.imageName || '').trim();
     if (!imageName) return json(res, 400, { error: 'imageName required (upload the face first)' });
+    if (nativeStudio) {
+      const source = await withNativeInputAccess(req, () => resolveNativeInput(imageName, profile.id, 'image'));
+      const stat = await fsp.lstat(source);
+      if (!stat.isFile() || stat.isSymbolicLink() || stat.size < 1 || stat.size > 64 * 1024 * 1024)
+        return json(res, 400, { error: 'Choose a regular face image up to 64 MiB.' });
+      const image = await nativeEngine.inspectImage(source);
+      const extension = { PNG: '.png', JPEG: '.jpg', WEBP: '.webp', GIF: '.gif', BMP: '.bmp', TIFF: '.tiff', AVIF: '.avif', ICO: '.ico' }[image.format];
+      if (!extension) return json(res, 400, { error: 'Choose a supported face image.' });
+      const id = uid(), file = id + extension, target = path.join(FACES, file);
+      try {
+        await fsp.copyFile(source, target, fs.constants.COPYFILE_EXCL);
+        if (!db.profiles.some(entry => entry.id === profile.id))
+          throw Object.assign(new Error('Your profile changed. Choose the file again.'), { status: 409, code: 'profile_changed' });
+        db.faces.unshift({ id, name, file, imageName, createdAt: Date.now(), profileId: profile.id });
+        saveDb();
+      } catch (error) { await fsp.unlink(target).catch(() => {}); throw error; }
+      return json(res, 200, { faces: ownFaces() });
+    }
     // Pull the uploaded bytes back from ComfyUI's input dir for the local copy
     const parts = imageName.split('/');
     const fn = parts.pop();
@@ -12314,9 +13147,17 @@ async function handleSparkMcp(req, res, url) {
 /* Server                                                              */
 /* ------------------------------------------------------------------ */
 
+const handleMobileHandoff = createMobileHandoff({
+  companionDir: process.env.MIX_ANDROID_COMPANION_DIR || '',
+  getOrigin: () => {
+    const mobile = desktopMobile?.status();
+    return mobile?.phase === 'ready' ? mobile.url : '';
+  },
+});
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://localhost');
   try {
+    if (await handleMobileHandoff(req, res)) return;
     if (url.pathname.startsWith('/mcp/')) return await handleSparkMcp(req, res, url);
     if (url.pathname.startsWith('/api/')) return await handleApi(req, res, url);
     if (url.pathname.startsWith('/images/')) {
@@ -12325,6 +13166,12 @@ const server = http.createServer(async (req, res) => {
       const media = safeMediaPath(IMAGES, url.pathname.slice(8));
       if (!media || !canAccessProfileMedia(req, profile, 'image', media.name)) {
         res.writeHead(404); return res.end('not found');
+      }
+      if (url.searchParams.get('download') === '1') {
+        const filename = galleryMediaDownloadName(req, profile, 'image', media.name, url.searchParams.get('itemId'));
+        if (!filename) { res.writeHead(404); return res.end('not found'); }
+        res.setHeader('Content-Disposition', mediaFilename.disposition(filename));
+        res.setHeader('Cache-Control', 'private, no-store');
       }
       return serveFile(res, media.file, req.headers.range);
     }
@@ -12352,6 +13199,12 @@ const server = http.createServer(async (req, res) => {
       const media = safeMediaPath(VIDEOS, url.pathname.slice(8));
       if (!media || !canAccessProfileMedia(req, profile, 'video', media.name)) {
         res.writeHead(404); return res.end('not found');
+      }
+      if (url.searchParams.get('download') === '1') {
+        const filename = galleryMediaDownloadName(req, profile, 'video', media.name, url.searchParams.get('itemId'));
+        if (!filename) { res.writeHead(404); return res.end('not found'); }
+        res.setHeader('Content-Disposition', mediaFilename.disposition(filename));
+        res.setHeader('Cache-Control', 'private, no-store');
       }
       return serveFile(res, media.file, req.headers.range);
     }
@@ -12387,9 +13240,10 @@ const server = http.createServer(async (req, res) => {
     const loggedPath = url.pathname.startsWith('/mcp/') ? '/mcp/[redacted]' : url.pathname;
     if (!cancelled) console.error('[error]', req.method, loggedPath, e.message);
     if (!res.headersSent) {
-      json(res, cancelled || setupRequired ? 409 : 500, {
+      const status = Number.isInteger(e.status) && e.status >= 400 && e.status < 600 ? e.status : (cancelled || setupRequired ? 409 : 500);
+      json(res, status, {
         error: String(e.message || e),
-        code: cancelled ? 'job_cancelled' : (setupRequired ? e.code : undefined),
+        code: cancelled ? 'job_cancelled' : e.code,
       });
     }
   }
@@ -12438,7 +13292,22 @@ function scheduleServerRestart() {
   }
   restartScheduled = true;
   broadcast('appRestarting', {});
-  setTimeout(() => {
+  setTimeout(async () => {
+    if (desktopControl) {
+      if (desktopControl.isLocked()) { restartScheduled = false; return; }
+      try {
+        const prepared = await desktopControl.handle({ type: 'desktop:request', id: 'app-restart', action: 'prepare-update' });
+        if (!prepared.ok) throw new Error(prepared.error.message);
+        if (nativeStudio) await nativeStudio.stop(); else await stopOwnedRuntime(comfyLifecycle);
+        await desktopMobile?.stop();
+      }
+      catch (error) {
+        await desktopControl.handle({ type: 'desktop:request', id: 'app-restart-resume', action: 'resume' });
+        restartScheduled = false;
+        console.error('[desktop] restart deferred:', error.message);
+        return;
+      }
+    }
     const restartMode = process.env.MIXBOX_RESTART_MODE || process.env.KREASTUDIO_RESTART_MODE;
     if (!['batch', 'launcher'].includes(restartMode)) launchDetachedReplacement();
     for (const client of sseClients.keys()) {
@@ -12449,7 +13318,47 @@ function scheduleServerRestart() {
   }, 500).unref();
 }
 
-server.listen(PORT, '0.0.0.0', () => {
+let desktopMobile = null;
+const desktopControl = RUNTIME.installMode === 'desktop' && typeof process.send === 'function'
+  ? createDesktopControl({
+    ensure: () => nativeStudio ? nativeStudio.start() : RUNTIME.comfy.mode === 'managed' ? comfyLifecycle.ensure() : comfyLifecycle.status(),
+    inspect: async () => {
+      if (nativeStudio?.busy() || nativeModelDownloads?.busy() || jobs.size || externalPromptPreflights.size || dependencyInstallRunning || comfySetupProcess
+        || comfyStartRunning || comfyRestartRunning || appUpdateRunning || splatService.busy()
+        || [...smartPlanRequests.values()].some((request) => !['complete', 'failed'].includes(request.status))) {
+        return { idle: false, reason: 'Wait for generation, downloads, and setup to finish.' };
+      }
+      return nativeStudio ? { idle: true } : inspectDesktopQueue(settings.comfyUrl);
+    },
+    shutdown: async () => {
+      if (nativeStudio) await nativeStudio.stop(); else await stopOwnedRuntime(comfyLifecycle);
+      await desktopMobile?.stop();
+      // Allow the IPC response to reach the launcher before closing the pipe.
+      setTimeout(() => {
+        for (const client of sseClients.keys()) { try { client.end(); } catch { /* disconnected */ } }
+        server.close(() => process.exit(0));
+        setTimeout(() => process.exit(0), 1000).unref();
+      }, 100);
+    },
+  }) : null;
+
+if (desktopControl) process.on('message', async (message) => {
+  const response = await desktopControl.handle(message);
+  if (response && process.connected) process.send(response, () => {});
+});
+
+server.listen(PORT, HOST, () => {
+  PORT = server.address().port;
+  if (RUNTIME.installMode === 'desktop') {
+    desktopMobile = createDesktopMobileServer({ handler: server.listeners('request')[0], port: PORT,
+      enabled: RUNTIME.mobile.enabled,
+      onState(mobile) {
+        if (typeof process.send === 'function' && process.connected) process.send({ type: 'desktop:mobile', mobile }, () => {});
+      },
+    });
+    void desktopMobile.start();
+  }
+  if (desktopControl && process.connected) process.send({ type: 'desktop:ready', port: PORT, instanceId: SERVER_INSTANCE_ID }, () => {});
   console.log('');
   console.log('  * Mix Studio running');
   console.log(`    Local:   http://localhost:${PORT}`);
@@ -12459,10 +13368,10 @@ server.listen(PORT, '0.0.0.0', () => {
     console.log(`    ${(label + ':').padEnd(11)}http://${entry.address}:${PORT}   (${note})`);
   }
   console.log(`    Profile PIN: ${db.profiles[0]?.pinHash ? 'enabled' : 'not set (optional)'}`);
-  console.log(`    ComfyUI: ${settings.comfyUrl}`);
+  console.log(nativeStudio ? '    Engine: Native · Krea2 / MiniMax H3' : `    ComfyUI: ${settings.comfyUrl}`);
   if (typeof WebSocket === 'undefined') {
     console.log('    Note: Node < 22 detected - live progress disabled (polling fallback).');
   }
   console.log('');
-  if (pendingSmartRecoveryIds.size) scheduleSmartRunRecovery(250);
+  if (!nativeStudio && pendingSmartRecoveryIds.size) scheduleSmartRunRecovery(250);
 });

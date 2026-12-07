@@ -1,0 +1,10 @@
+{
+  "applicationId": "studio.mix.android",
+  "file": "Mix-Studio-android.apk",
+  "versionName": "0.1.10-preview",
+  "versionCode": 11,
+  "bytes": 112566,
+  "sha256": "4043b5d42d4705761090e635d26563d59a544539ba686ec9483f80e4f0b8051b",
+  "signerSha256": "c8a9bc1f703ea0ef67e5f7df9904104ed171b2a036bffe9d72f56f69dbe82b3f",
+  "minSdk": 26
+}

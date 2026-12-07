@@ -1,0 +1,35 @@
+{
+  "component": "7-Zip",
+  "version": "21.07",
+  "publisher": "Igor Pavlov",
+  "repository": "https://github.com/ip7z/7zip",
+  "tag": "21.07",
+  "revision": "f19f813537c7aea1c20749c914e756b54a9c3cf5",
+  "files": [
+    {
+      "file": "7zip-21.07-source.tar.gz",
+      "url": "https://codeload.github.com/ip7z/7zip/tar.gz/f19f813537c7aea1c20749c914e756b54a9c3cf5",
+      "bytes": 1783550,
+      "sha256": "b61b85063a8bcb3a3bbbeb0d2d4850c70c2489afb9e9f705056d0491c1f0df50"
+    },
+    {
+      "file": "LICENSE.txt",
+      "url": "https://raw.githubusercontent.com/ip7z/7zip/f19f813537c7aea1c20749c914e756b54a9c3cf5/DOC/License.txt",
+      "bytes": 4103,
+      "sha256": "452bed3621e073d35ee1b43ce75b9cfb8eb23d02c7b802831a2830493b66819e"
+    },
+    {
+      "file": "COPYING.txt",
+      "url": "https://raw.githubusercontent.com/ip7z/7zip/f19f813537c7aea1c20749c914e756b54a9c3cf5/DOC/copying.txt",
+      "bytes": 26530,
+      "sha256": "dc626520dcd53a22f727af3ee42c770e56c97a64fe3adb063799d8ab032fe551"
+    }
+  ],
+  "binary": {
+    "package": "7zip-bin",
+    "packageVersion": "5.2.0",
+    "file": "win/x64/7za.exe",
+    "bytes": 1231360,
+    "sha256": "b0cfdeaf429f5cc53f85123dd8f5a5feb92c19d31aa34df257edf9a26be05f95"
+  }
+}

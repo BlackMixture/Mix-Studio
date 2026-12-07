@@ -1,0 +1,21 @@
+{
+  "name": "mix-studio",
+  "version": "1.4.0-alpha.10",
+  "description": "A desktop studio for local image and video generation",
+  "private": true,
+  "main": "desktop/main.cjs",
+  "author": "Black Mixture",
+  "license": "GPL-3.0-only",
+  "homepage": "https://github.com/BlackMixture/Mix-Studio",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/BlackMixture/Mix-Studio.git"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "dependencies": {
+    "7zip-bin": "5.2.0",
+    "electron-updater": "6.8.11"
+  }
+}
