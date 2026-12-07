@@ -97,4 +97,5 @@ test('the Edit screen keeps the built-in editors selected and Create offers styl
   assert.match(app, /if \(!\['krea2', 'krea2ref', 'krea2remix', 'klein9', 'klein4', 'qwen', 'qwen21'\]\.includes\(state\.editEngine\)\) switchEditEngine\('krea2'\);/,
     'choosing Klein, Krea 2 Edit or Remix is not reverted to Krea 2');
   assert.doesNotMatch(app, /button\.hidden = button\.dataset\.guideMode === 'style'/, 'the style guide button is no longer hidden in the built-in engine');
+  assert.match(app, /if \(nativeBackend\(\) && button\.dataset\.guideMode === 'depth' && !NativeAdapter\.depthAvailable\(lastMeta\?\.native\)\) return;/, 'choosing the style guide is not ignored');
 });

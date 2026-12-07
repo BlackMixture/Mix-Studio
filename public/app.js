@@ -10035,8 +10035,7 @@ $('#createImageGuideCrop').addEventListener('click', () => {
 $('#createImageGuideModes').addEventListener('click', (event) => {
   const button = event.target.closest('[data-guide-mode]');
   if (!button) return;
-  if (nativeBackend() && button.dataset.guideMode !== 'image'
-    && (button.dataset.guideMode !== 'depth' || !NativeAdapter.depthAvailable(lastMeta?.native))) return;
+  if (nativeBackend() && button.dataset.guideMode === 'depth' && !NativeAdapter.depthAvailable(lastMeta?.native)) return;
   const wasActive = state.createGuideActive;
   const previous = state.createGuideMode;
   state.createGuideMode = ['image', 'depth', 'style'].includes(button.dataset.guideMode)
