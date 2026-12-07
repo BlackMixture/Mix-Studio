@@ -452,7 +452,8 @@ function applyVideoCapability(button) {
   }
   button.dataset.capabilityReason = capability.reason || '';
 }
-function supportsCurrentEditAngles() { return !nativeBackend() && state.view === 'edit' && ANGLE_EDIT_ENGINES.has(state.editEngine); }
+// In the built-in engine the angle tool works with Klein, where it is written into the prompt. Qwen Edit needs its angles LoRA.
+function supportsCurrentEditAngles() { return state.view === 'edit' && ANGLE_EDIT_ENGINES.has(state.editEngine) && (!nativeBackend() || state.editEngine !== 'qwen'); }
 
 function nativeSelection() { return NativeAdapter.selection(state); }
 function nativeReadiness() { return NativeAdapter.readiness(lastMeta?.native, nativeSelection()); }
@@ -613,7 +614,6 @@ function applyNativeControls() {
   document.documentElement.dataset.backend = 'native';
   applyNativePreferences();
   const hidden = ['splatModeTab', 'regionEnhanceBtn',
-    'qwenAngleTool',
     'vidH3LongContextPanel', 'vidH3LongContextToggle', 'vid4k',
     'vidH3AttentionField', 'vidFreeField', 'directorModelOption', 'directorModeBtn', 'dependencyManagerCard', 'sam3DependencyCard',
     'vidH3PromptGuideRewrite', 'strengthHuntBtn'];

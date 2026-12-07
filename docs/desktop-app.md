@@ -42,7 +42,7 @@ Style guidance in Create is built in as well: one style image steers a picture g
 
 ### Flux Klein editing in the built-in engine
 
-Klein 9B and 4B edit one to three reference images in four steps. Each needs three files, which Mix Studio finds in your model folders or downloads from Models and storage (Klein 9B is gated on Hugging Face, so it needs accepted terms and a read token): the Klein model (`flux-2-klein-9b-fp8.safetensors` or `flux-2-klein-4b.safetensors`), the matching Qwen3 encoder (`qwen_3_8b` for 9B, `qwen_3_4b` for 4B) and `flux2-vae.safetensors`. Masks, Expand and the Preserve composite are not built in for Klein yet. Use Krea 2 or Qwen Edit for those.
+Klein 9B and 4B edit one to three reference images in four steps. Each needs three files, which Mix Studio finds in your model folders or downloads from Models and storage (Klein 9B is gated on Hugging Face, so it needs accepted terms and a read token): the Klein model (`flux-2-klein-9b-fp8.safetensors` or `flux-2-klein-4b.safetensors`), the matching Qwen3 encoder (`qwen_3_8b` for 9B, `qwen_3_4b` for 4B) and `flux2-vae.safetensors`. The camera angle tool works with Klein. Masks, Expand and the Preserve composite are not built in for Klein yet. Use Krea 2 or Qwen Edit for those.
 
 ## Run from source
 

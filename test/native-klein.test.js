@@ -99,3 +99,13 @@ test('the Edit screen keeps the built-in editors selected and Create offers styl
   assert.doesNotMatch(app, /button\.hidden = button\.dataset\.guideMode === 'style'/, 'the style guide button is no longer hidden in the built-in engine');
   assert.match(app, /if \(nativeBackend\(\) && button\.dataset\.guideMode === 'depth' && !NativeAdapter\.depthAvailable\(lastMeta\?\.native\)\) return;/, 'choosing the style guide is not ignored');
 });
+test('the camera angle tool rewrites the prompt for Klein in the built-in engine', () => {
+  const form = { mode: 'edit', editEngine: 'klein9', refImages: ['a.png'], prompt: '', qwenAngle: { view: 'back', elevation: 'low-angle' }, batch: 1, loras: [] };
+  const request = legacyRequest('/api/generate', form, { files: [] }, null, {});
+  assert.match(request.prompt, /^Re-render the same subject from a back view, using a low-angle shot\./);
+  assert.match(legacyRequest('/api/generate', { ...form, prompt: 'at night' }, { files: [] }, null, {}).prompt, /at night$/);
+  assert.throws(() => legacyRequest('/api/generate', { ...form, qwenAngle: { view: 'sideways' } }, { files: [] }, null, {}), /valid camera angle/);
+  assert.throws(() => legacyRequest('/api/generate', { ...form, editEngine: 'qwen', prompt: 'x' }, { files: [] }, null, {}), /available with Klein/);
+  const app = read('public/app.js');
+  assert.match(app, /ANGLE_EDIT_ENGINES\.has\(state\.editEngine\) && \(!nativeBackend\(\) \|\| state\.editEngine !== 'qwen'\)/);
+});
