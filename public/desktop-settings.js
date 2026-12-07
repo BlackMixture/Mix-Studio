@@ -71,6 +71,8 @@
       if (!mode) mode = runtime.mode === 'external' ? 'existing' : runtime.backend === 'comfy' ? 'comfy' : 'native';
       const engineName = runtime.mode === 'external' ? 'Existing ComfyUI' : runtime.backend === 'comfy' ? 'ComfyUI compatibility' : 'Mix Studio';
       text('desktopEngineSummary', engineName);
+      // People on the built-in engine cannot see the workflows it lacks, so say where they are.
+      el('desktopEngineMoreWorkflows').hidden = engineName !== 'Mix Studio' || !view.ready;
       text('desktopEngineState', view.ready ? 'Ready' : view.runtimeBusy ? 'Setting up' : 'Setup needed');
       el('desktopEngineState').className = `settings-preference-state ${view.ready ? 'ready' : view.runtimeBusy ? 'working' : 'attention'}`;
       const setupMessage = errorText(runtime.error) || (!view.ready && !view.runtimeBusy

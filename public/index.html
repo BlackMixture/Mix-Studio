@@ -3416,6 +3416,7 @@
                 <summary class="settings-preference-summary"><span class="settings-preference-summary-copy"><strong>Generation setup</strong><small id="desktopEngineSummary">Checking setup…</small></span><span id="desktopEngineState" class="settings-preference-state">Checking</span></summary>
                 <div class="settings-preference-body">
                   <p class="settings-note" id="desktopEngineMessage"></p>
+<p class="settings-note" id="desktopEngineMoreWorkflows" hidden>Director, Smart mode, Klein editing, LTX 2.3, Wan Animate 2 and photo to 3D run with ComfyUI compatibility. Choose it under Change setup. Your models and gallery stay in place.</p>
                   <p class="settings-note" id="desktopEngineIdleReason" role="status" aria-live="polite" hidden></p>
                   <div id="desktopEngineProgressRegion" class="desktop-settings-progress" hidden><progress id="desktopEngineProgress" max="100" aria-label="Generation setup progress"></progress><span id="desktopEngineProgressLabel" role="status"></span></div>
                   <div class="desktop-settings-actions"><button id="desktopEngineUpdate" class="action-btn" type="button" hidden>Update generation tools</button><button id="desktopEngineRepair" class="action-btn" type="button" aria-describedby="desktopEngineRepairNote" hidden>Repair generation tools</button><button id="desktopEngineCancel" class="action-btn" type="button" hidden>Cancel setup</button></div>
@@ -3423,8 +3424,8 @@
                   <details class="desktop-settings-advanced"><summary>Change setup</summary>
                     <p class="settings-note">Changes wait until generation is finished.</p>
                     <fieldset class="desktop-settings-options" id="desktopEngineOptions"><legend class="sr-only">Generation setup</legend>
-                      <label><input type="radio" name="desktopEngineMode" value="native" checked /><span><strong>Mix Studio</strong><small>Run supported image and video models on this computer.</small></span></label>
-                      <label><input type="radio" name="desktopEngineMode" value="comfy" /><span><strong>ComfyUI compatibility</strong><small>Install ComfyUI for compatible workflows.</small></span></label>
+                      <label><input type="radio" name="desktopEngineMode" value="native" checked /><span><strong>Mix Studio</strong><small>Krea 2, Qwen, MiniMax H3, LTX 2.5, Wan 2.2, SCAIL and upscaling. Nothing else to install.</small></span></label>
+                      <label><input type="radio" name="desktopEngineMode" value="comfy" /><span><strong>ComfyUI compatibility</strong><small>Every Mix Studio workflow, including Director, Smart mode, Klein editing and photo to 3D. Installs a private ComfyUI.</small></span></label>
                       <label><input type="radio" name="desktopEngineMode" value="existing" /><span><strong>Existing ComfyUI</strong><small>Connect an installation or a running server.</small></span></label>
                     </fieldset>
                     <div id="desktopExistingEngine" hidden><div class="field"><label for="desktopServerUrl">ComfyUI server URL</label><input id="desktopServerUrl" type="url" inputmode="url" autocomplete="off" placeholder="http://127.0.0.1:8188" /></div><div class="desktop-settings-actions"><button id="desktopConnectUrl" class="action-btn" type="button">Connect server</button><button id="desktopConnectLocal" class="action-btn" type="button">Choose installation</button></div></div>
