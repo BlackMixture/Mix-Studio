@@ -14061,6 +14061,9 @@ function renderCameraMotionCustom() {
   const empty = $('#cameraMotionCustomEmpty');
   const filled = $('#cameraMotionCustomFilled');
   if (!empty || !filled) return;
+  // A custom motion clip needs ComfyUI. The built-in engine uses the move chips.
+  const customSection = empty.closest('.camera-motion-custom');
+  if (customSection) customSection.hidden = nativeBackend();
   empty.hidden = !!guide;
   filled.hidden = !guide;
   if (!guide) {
@@ -22781,6 +22784,7 @@ $('#generateBtn').addEventListener('click', async () => {
       ? qwenAngleExports.map((angle, index) => Object.assign({}, body, {
         qwenAngle: angle,
         angleGroupId,
+        ...(nativeBackend() ? { batch: 1 } : {}),
         seed: seedRaw === '' ? undefined : Number(seedRaw) + index,
       }))
       : (nativeBackend() ? NativeAdapter.imageRequests(body) : [body]);

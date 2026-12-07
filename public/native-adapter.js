@@ -164,7 +164,9 @@
       state[`${prefix}UpscaleMethod`] = finish.method;
       state[`${prefix}UpscaleScale`] = finish.scale;
     }
-    state.qwenAnglesMode = false; state.vidH3LongContext = false; state.vidH3AttentionBackend = 'standard';
+    // The camera angle tool works with Klein in the built-in engine.
+    if (!(state.view === 'edit' && ['klein9', 'klein4'].includes(state.editEngine))) state.qwenAnglesMode = false;
+    state.vidH3LongContext = false; state.vidH3AttentionBackend = 'standard';
     state.vidH3TurboStrength = Number.isFinite(Number(state.vidH3TurboStrength)) ? Math.max(0.8, Math.min(1.2, Number(state.vidH3TurboStrength))) : 1;
     if (state.vidH3Mode !== 'reference') state.vidH3Mode = 'frames';
     if (![1, 2, 3, 4].includes(state.vidSmooth)) state.vidSmooth = 1;
@@ -176,7 +178,8 @@
       state.editMaskInfluence = Math.max(state.editEngine === 'krea2' ? 75 : 25, Math.min(100, Number(state.editMaskInfluence) || 78));
     }
     state.vidH3Xl = false;
-    state.videoCameraMotions = []; state.videoCameraGuide = null;
+    // Camera move chips are written into the prompt. A custom guide video still needs ComfyUI.
+    state.videoCameraGuide = null;
     for (const stack of [state.loras, state.qwen21Loras, state.editLoras, state.videoLoras]) {
       for (const lora of stack || []) lora.strengthHunt = false;
     }

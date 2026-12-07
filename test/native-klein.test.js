@@ -132,3 +132,18 @@ test('sequential edits chain on the built-in engine, one step at a time', () => 
   assert.match(server, /editSequence: \{ id: sequence\.id, prompts: sequence\.prompts, index: sequence\.index \+ 1 \} \}\)/);
   assert.doesNotMatch(read('public/native-adapter.js'), /state\.editSequential = false;/, 'the sequence toggle is no longer switched off in the built-in engine');
 });
+
+test('camera move chips survive in the built-in Studio and the custom clip is hidden', () => {
+  assert.doesNotMatch(read('public/native-adapter.js'), /state\.videoCameraMotions = \[\]/);
+  assert.match(read('public/native-adapter.js'), /state\.videoCameraGuide = null;/);
+  assert.match(read('public/app.js'), /if \(customSection\) customSection\.hidden = nativeBackend\(\);/);
+});
+
+test('the camera angle tool can be used from the Edit screen in the built-in engine', () => {
+  const form = { mode: 'edit', editEngine: 'klein9', refImages: ['a.png'], prompt: 'Keep the scene', batch: 1, loras: [], qwenAngle: { view: 'front-left' }, angleGroupId: null };
+  const request = legacyRequest('/api/generate', form, { files: [] }, null, {});
+  assert.equal(request.engine, 'klein');
+  assert.match(request.prompt, /front-left/);
+  assert.equal(legacyRequest('/api/generate', { ...form, angleGroupId: 'abcd1234efgh' }, { files: [] }, null, {}).engine, 'klein');
+  assert.match(read('public/native-adapter.js'), /if \(!\(state\.view === 'edit' && \['klein9', 'klein4'\]\.includes\(state\.editEngine\)\)\) state\.qwenAnglesMode = false;/);
+});
