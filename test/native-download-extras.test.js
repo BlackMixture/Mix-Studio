@@ -28,6 +28,22 @@ test('the Krea 2 depth guide models can be downloaded', () => {
   assert.match(read('lib/native-model-downloads.js'), /opts\.imageGuideMode === 'depth' \? \['krea2DepthModel', 'krea2DepthLora'\] : \[\]/);
 });
 
+test('the LTX Face ID models can be downloaded', () => {
+  const catalog = JSON.parse(read('native-engine/download-catalog.json'));
+  const roles = ['ltxFaceIdCheckpoint', 'ltxFaceIdTextEncoder', 'ltxFaceIdDistilledLora', 'ltxFaceIdLora', 'ltxFaceIdGemmaLora'];
+  const { classifyModel } = require('../lib/model-library');
+  for (const role of roles) {
+    const asset = catalog.assets.find((entry) => entry.role === role);
+    assert.ok(asset, role);
+    assert.match(asset.revision, /^[a-f0-9]{40}$/);
+  }
+  const { modelSetupRequest } = require('../lib/native-model-setup');
+  assert.deepEqual(modelSetupRequest({ engine: 'ltx_faceid' }), { engine: 'ltx_faceid', options: {} });
+  assert.match(read('lib/native-model-downloads.js'), /if \(engine === 'ltx_faceid'\) return \['ltxFaceIdCheckpoint', 'ltxFaceIdTextEncoder', 'ltxFaceIdDistilledLora', 'ltxFaceIdLora', 'ltxFaceIdGemmaLora'\];/);
+  assert.equal(typeof classifyModel, 'function');
+  assert.doesNotMatch(read('public/native-models.js'), /existing Face ID/);
+});
+
 test('Smart Select has its own model setup and reuses the SAM 3.1 Multiplex download', () => {
   const { modelSetupRequest } = require('../lib/native-model-setup');
   assert.deepEqual(modelSetupRequest({ engine: 'smart_mask' }), { engine: 'smart_mask', options: {} });

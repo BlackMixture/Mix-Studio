@@ -32,7 +32,7 @@
     h3: [['Frames · Turbo', { engine: 'h3', mode: 'frames', turbo: true }], ['Reference · Turbo', { engine: 'h3', mode: 'reference', turbo: true }]],
     ltx25: [['Fast', { engine: 'ltx25', quality: 'fast' }], ['Quality', { engine: 'ltx25', quality: 'quality' }], ['Alpha Gen', { engine: 'ltx25_alpha' }], ['Alpha INT8 · Preview', { engine: 'ltx25_alpha', alphaModelMode: 'int8' }]],
     eros: [['10Eros', { engine: 'eros' }]],
-    ltx_faceid: [['Face ID · existing files', { engine: 'ltx_faceid' }]],
+    ltx_faceid: [['Face ID', { engine: 'ltx_faceid' }]],
     rife: [['Smooth · existing model', { engine: 'rife' }]],
     scail: [['Direct motion transfer', { engine: 'scail' }]],
     wan: [['Image to video · Fast', { engine: 'wan', mode: 'i2v', quality: 'fast' }], ['Image to video · Quality', { engine: 'wan', mode: 'i2v', quality: 'quality' }],
@@ -47,7 +47,6 @@
   const familyOf = (options) => options?.engine === 'ltx25_alpha' ? 'ltx25' : options?.engine === 'depth_preview' ? 'krea2' : options?.engine === 'smart_mask' ? 'smartMask' : options?.engine;
   const setupTitle = (options = {}) => {
     const family = familyOf(options), label = families.find(([id]) => id === family)?.[1] || 'Model setup';
-    if (options.engine === 'ltx_faceid') return 'LTX Face ID · existing files';
     if (options.engine === 'rife') return 'RIFE Smooth · existing model';
     if (options.engine === 'depth_preview') return 'Depth preview · existing files';
     if (options.imageGuideMode === 'depth') return `Krea 2 · Depth guide${options.turbo === false ? ' · Raw' : ''}`;
@@ -201,7 +200,7 @@
           const actions = document.createElement('div'); actions.className = 'native-model-review-actions';
           for (const [label, options] of setups[family]) {
             if (options.alphaModelMode === 'int8' && !snapshot.capabilities?.alphaModelModes?.includes('int8')) continue;
-            const review = button(options.engine === 'ltx_faceid' ? 'Choose existing Face ID files' : options.engine === 'rife' ? 'Choose existing RIFE model' : `Review ${label} models`, () => reviewDownloads(options));
+            const review = button(options.engine === 'rife' ? 'Choose existing RIFE model' : `Review ${label} models`, () => reviewDownloads(options));
             review.dataset.modelMutation = '1'; actions.append(review);
           }
           group.append(actions);
@@ -224,8 +223,8 @@
     }
     for (const node of sheet.querySelectorAll('[data-model-mutation],.native-model-location button')) node.disabled = blocked || !snapshot.owner;
     renderProgress(); renderAccess();
-    const existingFilesOnly = reviewOptions?.engine === 'depth_preview' || ['rife', 'ltx_faceid'].includes(reviewOptions?.engine);
-    el('nativeModelPlan').setAttribute('aria-label', existingFilesOnly ? (reviewOptions?.engine === 'ltx_faceid' ? 'Choose existing Face ID model files' : reviewOptions?.engine === 'rife' ? 'Choose existing RIFE model file' : 'Choose existing depth model files') : 'Review missing model downloads');
+    const existingFilesOnly = reviewOptions?.engine === 'depth_preview' || reviewOptions?.engine === 'rife';
+    el('nativeModelPlan').setAttribute('aria-label', existingFilesOnly ? (reviewOptions?.engine === 'rife' ? 'Choose existing RIFE model file' : 'Choose existing depth model files') : 'Review missing model downloads');
     el('nativeModelDownloadStart').disabled = blocked || !plan?.canStart || !snapshot.owner;
     el('nativeModelDownloadStart').hidden = existingFilesOnly;
     el('nativeModelPlanRefresh').disabled = blocked || !reviewOptions || !snapshot.owner;
@@ -371,21 +370,6 @@
   async function reviewDownloads(options, review = {}) {
     if (!canChange()) return;
     clearReview(); reviewOptions = { ...options }; notice();
-    if (options.engine === 'ltx_faceid') {
-      const pipeline = snapshot.library?.pipelines?.find(entry => entry.id === 'ltx-faceid');
-      el('nativeModelPlan').hidden = false; el('nativeModelPlanTitle').textContent = setupTitle(options);
-      el('nativeModelPlanSummary').textContent = pipeline?.ready ? 'Your existing Face ID models are ready. No downloads are needed.'
-        : 'Choose the existing checkpoint, text encoder and three adapters. This setup does not download models.';
-      for (const role of ['ltxFaceIdCheckpoint', 'ltxFaceIdTextEncoder', 'ltxFaceIdDistilledLora', 'ltxFaceIdLora', 'ltxFaceIdGemmaLora']) {
-        const file = snapshot.library?.files?.find(file => file.id === snapshot.library?.selections?.[role]);
-        const row = document.createElement('div'); row.className = 'native-model-role';
-        const label = document.createElement('span'); label.textContent = roles[role];
-        const choice = button(file?.name || 'Choose an existing file', () => openPicker(role, choice), 'native-model-choice');
-        choice.dataset.modelMutation = '1'; row.append(label, choice); el('nativeModelPlanFiles').append(row);
-      }
-      el('nativeModelDownloadStart').textContent = 'Existing files only'; render();
-      el('nativeModelPlanTitle').focus({ preventScroll: true }); el('nativeModelPlan').scrollIntoView?.({ block: 'nearest', behavior: 'instant' }); return;
-    }
     if (options.engine === 'rife') {
       const pipeline = snapshot.library?.pipelines?.find(entry => entry.id === 'rife');
       el('nativeModelPlan').hidden = false; el('nativeModelPlanTitle').textContent = setupTitle(options);

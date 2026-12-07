@@ -750,6 +750,61 @@
       "sha256": "fb80547ed79b47c1e3fea7bb9d36297e3917b2115fab6700ca1501350f9f483c",
       "url": "https://huggingface.co/Patil/Krea-2-depth-controlnet/resolve/21889413aa7282a6e78bd510247cceccad034b24/depth-control-lora.safetensors",
       "source": "https://huggingface.co/Patil/Krea-2-depth-controlnet/blob/21889413aa7282a6e78bd510247cceccad034b24/depth-control-lora.safetensors"
+    },
+    {
+      "role": "ltxFaceIdCheckpoint",
+      "name": "ltx-2.3-22b-dev-fp8.safetensors",
+      "repo": "Lightricks/LTX-2.3-fp8",
+      "revision": "91eda216f820e5ecb3d17dc9fe3b7cdaf56b587d",
+      "file": "ltx-2.3-22b-dev-fp8.safetensors",
+      "bytes": 29145431166,
+      "sha256": "28606c5b5a06ce56f896d4dfcb20f212739e07a68fbe48e53638188449d26450",
+      "url": "https://huggingface.co/Lightricks/LTX-2.3-fp8/resolve/91eda216f820e5ecb3d17dc9fe3b7cdaf56b587d/ltx-2.3-22b-dev-fp8.safetensors",
+      "source": "https://huggingface.co/Lightricks/LTX-2.3-fp8/blob/91eda216f820e5ecb3d17dc9fe3b7cdaf56b587d/ltx-2.3-22b-dev-fp8.safetensors"
+    },
+    {
+      "role": "ltxFaceIdTextEncoder",
+      "name": "gemma_3_12B_it_fp4_mixed.safetensors",
+      "repo": "Comfy-Org/ltx-2",
+      "revision": "ccde4ba417d7900669fd56dd292a883cee11ff37",
+      "file": "split_files/text_encoders/gemma_3_12B_it_fp4_mixed.safetensors",
+      "bytes": 9447702218,
+      "sha256": "aaca463d11e6d8d2a4bdb0d6299214c15ef78a3f73e0ef8113d5a9d0219b3f6d",
+      "url": "https://huggingface.co/Comfy-Org/ltx-2/resolve/ccde4ba417d7900669fd56dd292a883cee11ff37/split_files/text_encoders/gemma_3_12B_it_fp4_mixed.safetensors",
+      "source": "https://huggingface.co/Comfy-Org/ltx-2/blob/ccde4ba417d7900669fd56dd292a883cee11ff37/split_files/text_encoders/gemma_3_12B_it_fp4_mixed.safetensors"
+    },
+    {
+      "role": "ltxFaceIdDistilledLora",
+      "name": "ltx_2.3_22b_distilled_1.1_lora_dynamic_fro09_avg_rank_111_bf16.safetensors",
+      "repo": "Comfy-Org/ltx-2.3",
+      "revision": "f20f3a54378001e5e6d642acc84719cc78addf4b",
+      "file": "split_files/loras/ltx_2.3_22b_distilled_1.1_lora_dynamic_fro09_avg_rank_111_bf16.safetensors",
+      "bytes": 2741024390,
+      "sha256": "31e0c0195fb841bf31af78e8b60858f489e87ddcea4a5239abc80943da65e3ac",
+      "url": "https://huggingface.co/Comfy-Org/ltx-2.3/resolve/f20f3a54378001e5e6d642acc84719cc78addf4b/split_files/loras/ltx_2.3_22b_distilled_1.1_lora_dynamic_fro09_avg_rank_111_bf16.safetensors",
+      "source": "https://huggingface.co/Comfy-Org/ltx-2.3/blob/f20f3a54378001e5e6d642acc84719cc78addf4b/split_files/loras/ltx_2.3_22b_distilled_1.1_lora_dynamic_fro09_avg_rank_111_bf16.safetensors"
+    },
+    {
+      "role": "ltxFaceIdLora",
+      "name": "Best_FaceID_v1.0_LoRA.safetensors",
+      "repo": "Alissonerdx/LTX-Best-Face-ID",
+      "revision": "dac8cc2dd6e3cec350810ff1336d04fc120e9561",
+      "file": "Best_FaceID_v1.0_LoRA.safetensors",
+      "bytes": 2466643384,
+      "sha256": "7aaab2f1bff2af121e0751120ad16a3e443b4223a04b78c51740029d25f17994",
+      "url": "https://huggingface.co/Alissonerdx/LTX-Best-Face-ID/resolve/dac8cc2dd6e3cec350810ff1336d04fc120e9561/Best_FaceID_v1.0_LoRA.safetensors",
+      "source": "https://huggingface.co/Alissonerdx/LTX-Best-Face-ID/blob/dac8cc2dd6e3cec350810ff1336d04fc120e9561/Best_FaceID_v1.0_LoRA.safetensors"
+    },
+    {
+      "role": "ltxFaceIdGemmaLora",
+      "name": "gemma-3-12b-it-abliterated_lora_rank64_bf16.safetensors",
+      "repo": "Comfy-Org/ltx-2",
+      "revision": "ccde4ba417d7900669fd56dd292a883cee11ff37",
+      "file": "split_files/loras/gemma-3-12b-it-abliterated_lora_rank64_bf16.safetensors",
+      "bytes": 628203616,
+      "sha256": "87bcabeac9bec9f374232b5122d6511c2b2112d479e50176149e944b3712eb4a",
+      "url": "https://huggingface.co/Comfy-Org/ltx-2/resolve/ccde4ba417d7900669fd56dd292a883cee11ff37/split_files/loras/gemma-3-12b-it-abliterated_lora_rank64_bf16.safetensors",
+      "source": "https://huggingface.co/Comfy-Org/ltx-2/blob/ccde4ba417d7900669fd56dd292a883cee11ff37/split_files/loras/gemma-3-12b-it-abliterated_lora_rank64_bf16.safetensors"
     }
   ]
 }

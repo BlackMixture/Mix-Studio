@@ -34,7 +34,7 @@ The code is in `native-engine/smart_plan_backend.py` (the worker backend), `lib/
 
 With no Prompt AI provider chosen in Preferences, the Krea 2 text encoder answers prompt-writing requests on the GPU: the prompt assistant (revise a prompt), turning an image into a prompt, and writing a motion prompt from an image. Each takes a few seconds once the encoder is loaded. Enhance and Auto Motion during a generation use it too, for video, Qwen and Krea 2 image guides. The prompt is written first, then the encoder is unloaded and the job runs, so expect roughly an extra minute. Klein, Krea 2 Edit and Krea 2 Remix use your prompt as written. An external provider (Ollama, LM Studio, OpenAI or Gemini) is still faster and writes better prompts.
 
-Models can download a neural upscaler (RealESRGAN x4plus), the Smart Select model (SAM 3.1 Multiplex) and the Krea 2 depth guide models (Depth Anything 3 Large and the depth control LoRA). RIFE Smooth and LTX Face ID still use files you already have.
+Models can download a neural upscaler (RealESRGAN x4plus), the Smart Select model (SAM 3.1 Multiplex) the Krea 2 depth guide models (Depth Anything 3 Large and the depth control LoRA) and the LTX Face ID set (about 44 GB). RIFE Smooth still uses a file you already have, because RIFE 4.9 is only published as a `.pth` file and downloads are safetensors only.
 
 ### Krea 2 Edit in the built-in engine
 
