@@ -60,3 +60,12 @@ test('the worker runs Klein from safetensors on the FLUX.2 schedule', () => {
   assert.match(worker, /"klein": "klein_backend"/);
   assert.match(worker, /"klein": \("klein_backend", "KleinBackend"\)/);
 });
+test('camera moves are written into the prompt for the built-in video engines that follow them', () => {
+  const base = { prompt: 'A boat sails', cameraMotions: ['dolly-in'], seconds: 5, width: 768, height: 768 };
+  for (const engine of ['wan', 'ltx25', 'eros']) {
+    const request = legacyRequest('/api/animate', { ...base, engine, ...(engine === 'wan' ? {} : { width: 1280, height: 768 }), ...(engine === 'eros' ? { imageName: 'first.png' } : {}) }, { files: [] }, null, {});
+    assert.match(request.prompt, /^A boat sails\. Camera motion: dolly forward toward the subject\.$/, engine);
+  }
+  const h3 = legacyRequest('/api/animate', { ...base, engine: 'h3' }, { files: [] }, null, {});
+  assert.equal(h3.prompt, 'A boat sails', 'H3 takes motion from its references, so the chips are ignored');
+});

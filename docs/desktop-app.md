@@ -16,7 +16,7 @@ On first launch they pick one of three setups. They can change it later in Setti
 
 Models are not bundled. People add folders they already have or download from Models & storage.
 
-Not in the built-in engine yet: Klein masks and Expand, LTX 2.3, LTX video edit, Wan Animate 2, Director, photo to 3D, camera motion guides, 4K output, H3 long context, SCAIL chunked and Infinity modes and image batches. The goal is for the built-in engine to cover all of these so the app does not rely on ComfyUI. Until then, ComfyUI compatibility is the fallback.
+Not in the built-in engine yet: Klein masks and Expand, LTX 2.3, LTX video edit, Wan Animate 2, Director, photo to 3D, camera motion guide videos (camera move chips work and are written into the prompt), 4K output, H3 long context, SCAIL chunked and Infinity modes and image batches. The goal is for the built-in engine to cover all of these so the app does not rely on ComfyUI. Until then, ComfyUI compatibility is the fallback.
 
 ### Smart mode in the built-in engine
 

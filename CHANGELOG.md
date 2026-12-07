@@ -17,6 +17,7 @@ No pending changes.
 - Krea 2 Edit now runs in the built-in engine. Add the Identity Edit LoRA to a model folder and it appears in Edit, with one or two reference images. Krea 2 Remix is built in as well and needs no extra model.
 - Flux Klein 9B and 4B editing now run in the built-in engine from the model files you already have.
 - Style guidance in Create now runs in the built-in engine.
+- Camera move chips now work with LTX 2.5, Wan 2.2 and 10Eros in the built-in engine. They used to stop the generation with an error.
 - Fixed ComfyUI compatibility failing to start after setup when Mix Studio is installed in a normal Windows user profile. Its folders were too deep for Windows to load.
 - Fixed setup refusing to start in builds made from a Windows checkout that rewrote line endings.
 - Settings and the setup screen now say what the built-in engine includes and what it does not cover yet.
