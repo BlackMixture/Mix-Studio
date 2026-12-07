@@ -150,7 +150,7 @@
     if (!enhanceAvailable(state, snapshot)) state.enhance = false;
     if (!['depth', 'style'].includes(state.createGuideMode)) state.createGuideMode = 'image';
     if (state.vidEngine === 'ltx_faceid' || !promptAvailable(snapshot, 'autoMotion')) state.vidAutoMotionPrompt = false;
-    if (!['krea2', 'qwen'].includes(state.editEngine)) state.editOutpaint = false;
+    if (!['krea2', 'qwen', 'klein9', 'klein4'].includes(state.editEngine)) state.editOutpaint = false;
     for (const prefix of ['create', 'edit']) {
       const finish = imageFinishing({ method: state[`${prefix}UpscaleMethod`], scale: state[`${prefix}UpscaleScale`] });
       state[`${prefix}UpscaleMethod`] = finish.method;
@@ -164,7 +164,7 @@
     state.vidScailFps = Number(state.vidScailFps) === 24 ? 24 : 16;
     if (!['match', 'max'].includes(state.vidH3RefImageSize)) state.vidH3RefImageSize = 'match';
     if (state.kreaMaskTool === 'smart' && !smartSelectAvailable(snapshot)) state.kreaMaskTool = 'brush';
-    if (['krea2', 'qwen'].includes(state.editEngine)) {
+    if (['krea2', 'qwen', 'klein9', 'klein4'].includes(state.editEngine)) {
       state.editMaskInfluence = Math.max(state.editEngine === 'krea2' ? 75 : 25, Math.min(100, Number(state.editMaskInfluence) || 78));
     }
     state.vidH3Xl = false;

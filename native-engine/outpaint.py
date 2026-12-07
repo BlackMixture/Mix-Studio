@@ -66,7 +66,7 @@ def prepare(params, cancel):
         size = geometry["sourceWidth"], geometry["sourceHeight"]
         source = original.resize(size, Image.Resampling.LANCZOS) if original.size != size else original.copy()
         try:
-            canvas = Image.new("RGB", (width, height), (0, 255, 0) if params["engine"] == "qwen" else (127, 127, 127))
+            canvas = Image.new("RGB", (width, height), (0, 255, 0) if params["engine"] in ("qwen", "klein") else (127, 127, 127))
             padding = geometry["padding"]
             canvas.paste(source, (padding["left"], padding["top"]))
             if params.get("maskPath"):
@@ -93,5 +93,5 @@ def prepare(params, cancel):
 
 
 def prompt(text, engine):
-    instruction = "Remove the green area and replace it by naturally extending the surrounding image" if engine == "qwen" else "Naturally extend the image into the new canvas"
+    instruction = "Remove the green area and replace it by naturally extending the surrounding image" if engine in ("qwen", "klein") else "Naturally extend the image into the new canvas"
     return instruction + ". Preserve the original subject, composition, perspective, lighting, materials, and color continuity. " + text

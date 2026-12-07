@@ -8759,7 +8759,8 @@ function detachKleinOutpaintConsistencyLora(engine, stack) {
 
 function syncKleinOutpaintConsistencyLora() {
   state.kleinOutpaintConsistencyLoras ||= {};
-  const activeEngine = state.view === 'edit' && state.editOutpaint
+  // The built-in engine expands with Klein alone, so the managed consistency LoRA stays out of its stack.
+  const activeEngine = !nativeBackend() && state.view === 'edit' && state.editOutpaint
     && (state.editEngine === 'klein4' || state.editEngine === 'klein9') ? state.editEngine : '';
   ['klein4', 'klein9'].forEach((engine) => {
     const stack = engine === state.editEngine ? state.editLoras : state.editLorasByEngine[engine];
@@ -10787,7 +10788,7 @@ function clearKreaMask(silent) {
 }
 
 function supportsCurrentEditMask() {
-  if (nativeBackend()) return state.view === 'edit' && ['krea2', 'qwen'].includes(state.editEngine);
+  if (nativeBackend()) return state.view === 'edit' && ['krea2', 'qwen', 'klein9', 'klein4'].includes(state.editEngine);
   if (state.view !== 'edit') return false;
   return editOutpaintActive()
     ? OUTPAINT_EDIT_ENGINES.has(state.editEngine)
@@ -14599,7 +14600,7 @@ function editOutpaintGeometry() {
 }
 
 function editOutpaintActive() {
-  if (nativeBackend() && !['krea2', 'qwen'].includes(state.editEngine)) return false;
+  if (nativeBackend() && !['krea2', 'qwen', 'klein9', 'klein4'].includes(state.editEngine)) return false;
   return state.view === 'edit' && OUTPAINT_EDIT_ENGINES.has(state.editEngine) && state.editOutpaint;
 }
 
@@ -14656,7 +14657,7 @@ function renderEditOutpaint() {
   const control = $('#editOutpaintControl');
   if (!control) return;
   const available = state.view === 'edit' && OUTPAINT_EDIT_ENGINES.has(state.editEngine)
-    && (!nativeBackend() || ['krea2', 'qwen'].includes(state.editEngine));
+    && (!nativeBackend() || ['krea2', 'qwen', 'klein9', 'klein4'].includes(state.editEngine));
   const enabled = available && state.editOutpaint;
   const geometry = editOutpaintGeometry();
   control.hidden = !available;

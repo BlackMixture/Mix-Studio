@@ -48,7 +48,7 @@ def megapixel_size(source_width, source_height):
 
 def validate(params):
     allowed = {"engine", "variant", "prompt", "negativePrompt", "width", "height", "seed", "steps", "cfg", "loras", "models",
-               "outputPath", "jobId", "images", "enhance", "denoise", "mask", "maskPath", "maskExpand"}
+               "outputPath", "jobId", "images", "enhance", "denoise", "mask", "maskPath", "maskExpand", "outpaint"}
     if not isinstance(params, dict) or params.get("engine") != "klein" or set(params) - allowed:
         raise NativeError("invalid_params", "Klein editing accepts a prompt, reference images and its three models.")
     if params.get("variant", "klein9") not in ("klein9", "klein4"):
@@ -90,9 +90,14 @@ def validate(params):
     if not isinstance(images, list) or not 1 <= len(images) <= 3:
         raise NativeError("invalid_params", "Klein editing needs one to three reference images.")
     mask = mask_options(params, images, minimum_denoise=0.25)
+    from outpaint import validate_options
+    outpaint = validate_options(params.get("outpaint"), images, dimensions.get("width"), dimensions.get("height"))
+    if outpaint and mask:
+        raise NativeError("unsupported_feature", "Expand and a painted mask cannot run together.")
     if mask:
         dimensions = {}  # a masked edit keeps the shape of its source
     return {"engine": "klein", "variant": params.get("variant", "klein9"), "prompt": prompt.strip(), **dimensions, **mask,
+            **({"outpaint": outpaint} if outpaint else {}),
             "seed": number(params.get("seed", 0), "seed", 0, 2 ** 53 - 1, True), "steps": STEPS, "cfg": 1,
             "models": files, "loras": adapters, "images": [absolute_file(value, "Reference image") for value in images],
             "outputPath": output_file(params.get("outputPath"))}
@@ -151,13 +156,26 @@ class KleinBackend:
         with torch.no_grad():
             progress("encoding-prompt", 0, steps)
             masked = bool(params.get("maskPath"))
+            expanding = bool(params.get("outpaint"))
             prompt = localized_prompt(params["prompt"]) if masked else params["prompt"]
+            canvas, canvas_mask = None, None
+            if expanding:
+                # Expand follows the official image-extend recipe: pad the source, paint the new
+                # canvas green and let the padded image steer a fresh latent.
+                from outpaint import prepare, prompt as expand_prompt
+                prompt = expand_prompt(params["prompt"], "klein")
+                canvas, canvas_mask = prepare(params, cancel)
             positive = clip.encode_from_tokens_scheduled(clip.tokenize(prompt), show_pbar=False)
             negative = zero_conditioning(positive, torch.zeros_like)
             check_cancel(cancel)
             progress("encoding-image", 0, steps)
             first_size, source, source_latent = None, None, None
-            for filename in params["images"]:
+            if expanding:
+                pixels = torch.from_numpy(np.array(canvas).astype(np.float32) / 255.0).unsqueeze(0)
+                latent = vae.encode(pixels)
+                positive = node_helpers.conditioning_set_values(positive, {"reference_latents": [latent]}, append=True)
+                negative = node_helpers.conditioning_set_values(negative, {"reference_latents": [latent]}, append=True)
+            for filename in ([] if expanding else params["images"]):
                 check_cancel(cancel)
                 image = read_rgb(filename)
                 try:
@@ -213,8 +231,20 @@ class KleinBackend:
             finally:
                 edit_mask.close()
                 source.close()
+        if canvas is not None:
+            try:
+                if params["outpaint"]["preserve"]:
+                    image = composite_masked(image, canvas, canvas_mask)
+            finally:
+                canvas_mask.close()
+                canvas.close()
         metadata = {"backend": "native", "engine": "klein", "masked": edit_mask is not None, "variant": params["variant"], "prompt": params["prompt"],
                     "seed": params["seed"], "steps": steps, "cfg": 1, "sampler": "euler", "scheduler": "flux2",
                     "model": Path(files["diffusion"]).name, "references": len(params["images"]),
                     "loras": [{"name": Path(l["path"]).name, "strength": l["strength"]} for l in params["loras"]]}
-        return save_png(image, params["outputPath"], metadata, cancel)
+        if params.get("outpaintGeometry"):
+            metadata["outpaint"] = params["outpaintGeometry"]
+        result = save_png(image, params["outputPath"], metadata, cancel)
+        if params.get("outpaintGeometry"):
+            result["outpaint"] = params["outpaintGeometry"]
+        return result

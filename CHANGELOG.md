@@ -19,7 +19,10 @@ No pending changes.
 - Style guidance in Create now runs in the built-in engine.
 - The camera angle tool works with Klein in the built-in engine.
 - The prompt assistant, image to prompt and image to motion prompt now work in the built-in engine with no Prompt AI provider. The Krea 2 text encoder writes them on your GPU.
-- Painted masks work with Klein in the built-in engine.
+- Painted masks work with Klein in the built-in engine, and the mask tools now show for Klein in Edit.
+- Expand works with Klein in the built-in engine.
+- Enhance and Auto Motion now work in the built-in engine with no Prompt AI provider, for video, Qwen and Krea 2 image guides.
+- Models can now download a neural upscaler (RealESRGAN x4plus) and has a Smart Select group that downloads SAM 3.1 Multiplex.
 - Sequential edits work in the built-in engine. Each step edits the result of the step before it.
 - Camera move chips now work with LTX 2.5, Wan 2.2 and 10Eros in the built-in engine. They used to stop the generation with an error.
 - Fixed ComfyUI compatibility failing to start after setup when Mix Studio is installed in a normal Windows user profile. Its folders were too deep for Windows to load.

@@ -34,10 +34,19 @@ test('the Studio form maps both Klein models onto the built-in engine and tolera
   assert.deepEqual([sized.width, sized.height], [1344, 768]);
   const masked = legacyRequest('/api/generate', { ...form, maskImageName: 'm.png', maskInfluence: 90, maskExpand: 20, editAspectOverride: true, width: 1344, height: 768 }, { files: [] }, null, {});
   assert.deepEqual([masked.maskImageName, masked.maskExpand, masked.denoise, 'width' in masked], ['m.png', 20, 0.9, false], 'a masked Klein edit keeps its source shape');
-  assert.throws(() => legacyRequest('/api/generate', { ...form, editOutpaint: true }, { files: [] }, null, {}), /Expand and regions use Krea 2 or Qwen Edit/);
+  const expanded = legacyRequest('/api/generate', { ...form, editOutpaint: true, editOutpaintPosition: 'center', editOutpaintScale: 100, editOutpaintFeather: 12, prompt: '', width: 1344, height: 768 }, { files: [] }, null, {});
+  assert.deepEqual([expanded.engine, expanded.width, expanded.height, expanded.outpaint.preserve, expanded.prompt], ['klein', 1344, 768, true, 'Extend the surrounding scene naturally.'], 'Klein expands the canvas in the built-in engine');
+  assert.throws(() => legacyRequest('/api/generate', { ...form, editOutpaint: true, maskImageName: 'm.png' }, { files: [] }, null, {}), /Expand needs one source image and no painted mask/);
+  assert.throws(() => legacyRequest('/api/generate', { ...form, editOutpaint: true, refImages: ['a.png', 'b.png'] }, { files: [] }, null, {}), /Expand needs one source image/);
   const backend = read('native-engine/klein_backend.py');
   assert.match(backend, /noise_mask=noise_mask, callback=callback/);
   assert.match(backend, /image = composite_masked\(image, source, edit_mask\)/, 'pixels outside the mask come from the source');
+  assert.match(backend, /canvas, canvas_mask = prepare\(params, cancel\)/, 'Expand pads the source onto the new canvas');
+  assert.match(backend, /image = composite_masked\(image, canvas, canvas_mask\)/, 'Preserve keeps the source pixels');
+  assert.match(read('native-engine/outpaint.py'), /params\["engine"\] in \("qwen", "klein"\)/);
+  const app = read('public/app.js');
+  assert.match(app, /if \(nativeBackend\(\)\) return state\.view === 'edit' && \['krea2', 'qwen', 'klein9', 'klein4'\]\.includes\(state\.editEngine\);/, 'the mask tools show for Klein');
+  assert.match(app, /const activeEngine = !nativeBackend\(\) && state\.view === 'edit' && state\.editOutpaint/, 'no managed LoRA in the built-in engine');
   for (const editEngine of ['krea2ref', 'krea2remix']) {
     const shared = legacyRequest('/api/generate', { ...form, editEngine, steps: 30 }, { files: [] }, null, {});
     assert.equal(shared.steps, 12, 'form steps are brought into the range the workflow supports');

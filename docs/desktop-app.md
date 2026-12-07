@@ -16,7 +16,7 @@ On first launch they pick one of three setups. They can change it later in Setti
 
 Models are not bundled. People add folders they already have or download from Models & storage.
 
-Not in the built-in engine yet: Klein Expand, LTX 2.3, LTX video edit, Wan Animate 2, Director, photo to 3D, camera motion guide videos (camera move chips work and are written into the prompt), 4K output, H3 long context, SCAIL chunked and Infinity modes and image batches. The goal is for the built-in engine to cover all of these so the app does not rely on ComfyUI. Until then, ComfyUI compatibility is the fallback.
+Not in the built-in engine yet: LTX 2.3, LTX video edit, Wan Animate 2, Director, photo to 3D, camera motion guide videos (camera move chips work and are written into the prompt), 4K output, H3 long context, SCAIL chunked and Infinity modes and image batches. The goal is for the built-in engine to cover all of these so the app does not rely on ComfyUI. Until then, ComfyUI compatibility is the fallback.
 
 ### Smart mode in the built-in engine
 
@@ -32,7 +32,9 @@ The code is in `native-engine/smart_plan_backend.py` (the worker backend), `lib/
 
 ### Prompt help without a provider
 
-With no Prompt AI provider chosen in Preferences, the Krea 2 text encoder answers prompt-writing requests on the GPU: the prompt assistant (revise a prompt), turning an image into a prompt, and writing a motion prompt from an image. Each takes a few seconds once the encoder is loaded. Enhance and Auto Motion during a generation still use an external provider (Ollama, LM Studio, OpenAI or Gemini), apart from Krea 2 text-to-image Enhance, which was already built in.
+With no Prompt AI provider chosen in Preferences, the Krea 2 text encoder answers prompt-writing requests on the GPU: the prompt assistant (revise a prompt), turning an image into a prompt, and writing a motion prompt from an image. Each takes a few seconds once the encoder is loaded. Enhance and Auto Motion during a generation use it too, for video, Qwen and Krea 2 image guides. The prompt is written first, then the encoder is unloaded and the job runs, so expect roughly an extra minute. Klein, Krea 2 Edit and Krea 2 Remix use your prompt as written. An external provider (Ollama, LM Studio, OpenAI or Gemini) is still faster and writes better prompts.
+
+Models can download a neural upscaler (RealESRGAN x4plus) and the Smart Select model (SAM 3.1 Multiplex). The depth guide, RIFE Smooth and LTX Face ID still use files you already have.
 
 ### Krea 2 Edit in the built-in engine
 
