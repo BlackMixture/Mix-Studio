@@ -882,6 +882,12 @@ if (!Array.isArray(db.faces)) db.faces = [];
 if (!Array.isArray(db.uploadedAssets)) db.uploadedAssets = [];
 if (!Array.isArray(db.smartRuns)) db.smartRuns = [];
 const interruptedSmartRunIds = markSmartRunsInterruptedForRecovery(db.smartRuns);
+if (RUNTIME.backend === 'native') {
+  // There is no ComfyUI to reconnect to in the built-in engine.
+  for (const run of db.smartRuns) {
+    if (interruptedSmartRunIds.includes(run.id)) run.error = 'Mix Studio restarted while this production was active. Choose Retry to continue.';
+  }
+}
 
 /* ---------------------- Profiles (accounts) ------------------------ */
 // Signing secret persists so logins survive server restarts
@@ -3733,6 +3739,14 @@ async function recoverInterruptedSmartRuns() {
       const run = db.smartRuns.find((candidate) => candidate.id === runId);
       if (!run || run.status !== 'attention') {
         pendingSmartRecoveryIds.delete(runId);
+        continue;
+      }
+      if (nativeStudio) {
+        // Built-in engine jobs end with the app, so there is no old job to stop and no ComfyUI
+        // to wait for. The production waits for the person to retry the interrupted step.
+        run.error = 'Mix Studio restarted while this production was active. Choose Retry to continue.';
+        pendingSmartRecoveryIds.delete(runId);
+        broadcastSmartRun(run);
         continue;
       }
       try {
