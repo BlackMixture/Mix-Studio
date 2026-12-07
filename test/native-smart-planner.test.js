@@ -77,6 +77,8 @@ test('Smart mode runs in the built-in engine without ComfyUI', () => {
   assert.match(server, /if \(context\?\.smartRunId && \(event === 'jobDone' \|\| event === 'jobError'\)\)/, 'built-in jobs report back to their Smart run');
   assert.match(server, /nativeStudio \? nativeUiCompat\.galleryInputName\(item\.id\)/, 'reference stills are passed by gallery id, with no ComfyUI upload');
   assert.match(server, /const attentionBackend = nativeStudio \? 'standard' :/, 'Smart clips use standard attention in the built-in engine');
+  assert.match(server, /if \(nativeStudio && plan && audit\.issues\.every\(\(issue\) => \/durationSeconds\|clip durations cover\/\.test\(issue\)\)\) \{/, 'timing-only gaps skip the second planning pass');
+  assert.match(server, /if \(active\?\.jobId && nativeStudio\) \{\n[^\n]*\n\s+await Promise\.resolve\(nativeStudio\.cancel\(active\.jobId, run\.profileId\)\)/, 'cancelling a Smart production stops the built-in engine job');
   assert.ok(block.length > 0);
 });
 

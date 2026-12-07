@@ -4421,6 +4421,12 @@ async function requestSmartPlan(provider, prompt, references, profileId, onProgr
       };
     }
     if (audit.complete) return plan;
+    // Clip timing gaps are corrected when the plan is normalized, so the built-in planner
+    // does not spend a second multi-minute pass on them.
+    if (nativeStudio && plan && audit.issues.every((issue) => /durationSeconds|clip durations cover/.test(issue))) {
+      console.info('[smart-plan]', JSON.stringify({ provider: 'local', pass: 'timing-normalized', issueCount: audit.issues.length }));
+      return plan;
+    }
     console.info('[smart-plan]', JSON.stringify({
       provider: 'local', pass: 'repair', issueCount: audit.issues.length,
       issues: audit.issues.slice(0, 8),
@@ -8371,7 +8377,10 @@ async function handleApiRequest(req, res, url) {
         smartRunId: run.id,
       });
       broadcastSmartRun(run);
-      if (active?.jobId) {
+      if (active?.jobId && nativeStudio) {
+        // The built-in engine owns this job; its cancellation reports back through the job event.
+        await Promise.resolve(nativeStudio.cancel(active.jobId, run.profileId)).catch(() => {});
+      } else if (active?.jobId) {
         await stopComfyPrompt(active.jobId);
         cancelJob(active.jobId, 'Smart production cancelled');
       }
