@@ -18,6 +18,18 @@ Models are not bundled. People add folders they already have or download from Mo
 
 Not in the built-in engine yet: Klein editing, Krea 2 reference and Remix, LTX 2.3, LTX video edit, Wan Animate 2, Director, photo to 3D, Smart mode voice input and Smart plans from reference images, camera motion guides, 4K output, H3 long context, SCAIL chunked and Infinity modes, image batches and style guidance. The goal is for the built-in engine to cover all of these so the app does not rely on ComfyUI. Until then, ComfyUI compatibility is the fallback.
 
+### Smart mode in the built-in engine
+
+Smart mode runs without ComfyUI. Turn it on in Preferences, then use the Smart tab.
+
+- **Planning.** The selected Krea 2 text encoder (Qwen3-VL 4B) writes the production plan on the GPU. No cloud provider is needed. A plan takes roughly three to eight minutes. If a Prompt AI provider is connected in Preferences, Smart mode uses that instead, which is faster and plans better.
+- **References.** Krea 2 makes each reference sheet.
+- **Clips.** MiniMax H3 reference mode renders each clip from those sheets.
+
+The built-in planner is a small model. It follows a short brief well, but expect simpler plans than a large model writes, and review the plan before approving it. Voice input and plans from your own reference images are not available in the built-in engine yet. Plans from reference images need Krea 2 reference editing, which is also not built in yet.
+
+The code is in `native-engine/smart_plan_backend.py` (the worker backend), `lib/native-smart-planner.js` (the job) and the Smart routes in `server.js`.
+
 ## Run from source
 
 ```
