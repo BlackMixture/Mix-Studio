@@ -1,0 +1,80 @@
+# Desktop app
+
+Mix Studio also ships as a Windows desktop app: one installer, its own window, and a choice of generation setup on first launch.
+
+Status: **preview**. Version 1.4.0-alpha.11. The installer is unsigned.
+
+## What a person gets
+
+On first launch they pick one of three setups. They can change it later in Settings.
+
+| Setup | What it includes | What it installs |
+| --- | --- | --- |
+| Mix Studio (built-in engine) | Krea 2, Qwen Image 2.1 and Qwen Edit, MiniMax H3, LTX 2.5, 10Eros, Wan 2.2, SCAIL (Direct), LTX Face ID, SeedVR2 and neural upscaling, RIFE, alpha video | A private Python and PyTorch. No ComfyUI. |
+| ComfyUI compatibility | Every Mix Studio workflow, including Director, Smart mode, Klein editing, LTX 2.3, Wan Animate 2 and photo to 3D | A private ComfyUI and the nodes each workflow needs. |
+| Use an existing setup | Every workflow your ComfyUI supports | Nothing. Connects to your ComfyUI folder or server. |
+
+Models are not bundled. People add folders they already have or download from Models & storage.
+
+Not in the built-in engine yet: Klein editing, Krea 2 reference and Remix, LTX 2.3, LTX video edit, Wan Animate 2, Director, Smart mode, photo to 3D, camera motion guides, 4K output, H3 long context, SCAIL chunked and Infinity modes, image batches and style guidance. Choose ComfyUI compatibility for those.
+
+## Run from source
+
+```
+npm ci
+npm run desktop
+```
+
+`npm run desktop:smoke` opens the launcher, saves a screenshot to the profile folder and exits. Set `MIX_DESKTOP_USER_DATA` to a scratch folder so a test run never touches your real profile:
+
+```
+set MIX_DESKTOP_USER_DATA=C:\Temp\mix-desktop-test
+npm run desktop
+```
+
+`npm start` still runs the browser version exactly as before. The desktop files are additive.
+
+## Build the installer
+
+```
+npm run dist:win
+```
+
+Output: `dist-desktop/MixStudio-Setup-<version>.exe` (about 195 MB). `npm run dist:dir` builds the unpacked app only, which is faster for checking.
+
+The app id is `com.blackmixture.mixstudio`. Keep it: a new installer upgrades an existing install in place because the id matches.
+
+The Desktop build workflow in GitHub Actions builds the same installer and attaches it to the run.
+
+### Line endings matter
+
+The built-in engine checks `native-engine/requirements.txt` against a digest in its lock file. `.gitattributes` keeps those files LF on every computer. If setup ever says "The required components do not match this application", the build was made from files with rewritten line endings. `test/desktop-packaging.test.js` catches this.
+
+## Layout
+
+| Path | Role |
+| --- | --- |
+| `desktop/` | Electron shell: launcher window, setup, updates, phone QR. Packed into `app.asar`. |
+| `server.js`, `lib/`, `public/`, `installer/` | The same server and interface as the browser version. Copied to `resources/backend`. |
+| `native-engine/` | Python worker for the built-in engine. Copied to `resources/backend/native-engine`. |
+| `companion/` | The Android companion APK and its checksum. |
+| `third-party/` | Notices and source for bundled tools. |
+
+When packaged, the shell starts `resources/backend/server.js` on a local port. From source it starts the server in the repository root.
+
+## Releasing
+
+Before a public release:
+
+1. **Sign the installer.** Unsigned builds trigger a Windows SmartScreen warning, and in-app updates stay off until `desktop/build-info.json` has `updatesEnabled: true` and a `publisher`. This needs a code-signing certificate.
+2. Set the version in `package.json`, `release.json` and `desktop/build-info.json` together. A test checks they agree.
+3. `release.json` also drives the browser version's update notice. Merging a prerelease version to `main` would show it to everyone on the main channel, so merge when the version is one you want announced.
+4. Build, install on a clean Windows account, and run each setup once.
+
+## Recovered code
+
+The desktop source was not in the repository. It was recovered on 2026-12-06 from the installed 1.4.0-alpha.10 build. What that means:
+
+- Code, engine and assets are byte-for-byte what shipped in alpha.10.
+- The original build configuration and desktop unit tests were not in the installed app. The build configuration was re-created and verified against the installed layout. Shell unit tests still need to be rewritten.
+- The Android companion is included only as the built APK. Its source is still missing.
