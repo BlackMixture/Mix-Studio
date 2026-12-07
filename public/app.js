@@ -598,7 +598,7 @@ function applyNativeDepthControls() {
   const buttons = $$('[data-guide-mode]');
   buttons.forEach(button => {
     const depth = button.dataset.guideMode === 'depth', available = NativeAdapter.depthAvailable(lastMeta?.native);
-    button.hidden = button.dataset.guideMode === 'style' || (depth && !available && state.createGuideMode !== 'depth');
+    button.hidden = depth && !available && state.createGuideMode !== 'depth';
     button.disabled = depth && !available;
     if (depth) button.title = available ? 'Guide composition with scene depth' : 'Depth guidance is unavailable. Check setup and depth models.';
   });
@@ -609,7 +609,7 @@ function applyNativeControls() {
   if (!nativeBackend()) return;
   if (state.directorOpen) closeDirectorMode();
   NativeAdapter.normalize(state, lastMeta?.native);
-  if (!['krea2', 'qwen', 'qwen21'].includes(state.editEngine)) switchEditEngine('krea2');
+  if (!['krea2', 'krea2ref', 'krea2remix', 'klein9', 'klein4', 'qwen', 'qwen21'].includes(state.editEngine)) switchEditEngine('krea2');
   document.documentElement.dataset.backend = 'native';
   applyNativePreferences();
   const hidden = ['splatModeTab', 'regionEnhanceBtn',

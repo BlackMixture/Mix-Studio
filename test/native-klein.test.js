@@ -92,3 +92,9 @@ test('the model setup offers downloads for the new editors', () => {
   assert.match(sheet, /klein: \[\['Klein 9B', \{ engine: 'klein', variant: 'klein9' \}\], \['Klein 4B', \{ engine: 'klein', variant: 'klein4' \}\]\],/);
   assert.match(sheet, /\['Krea 2 Edit', \{ engine: 'krea2', identityEdit: true \}\]/);
 });
+test('the Edit screen keeps the built-in editors selected and Create offers style guidance', () => {
+  const app = read('public/app.js');
+  assert.match(app, /if \(!\['krea2', 'krea2ref', 'krea2remix', 'klein9', 'klein4', 'qwen', 'qwen21'\]\.includes\(state\.editEngine\)\) switchEditEngine\('krea2'\);/,
+    'choosing Klein, Krea 2 Edit or Remix is not reverted to Krea 2');
+  assert.doesNotMatch(app, /button\.hidden = button\.dataset\.guideMode === 'style'/, 'the style guide button is no longer hidden in the built-in engine');
+});
