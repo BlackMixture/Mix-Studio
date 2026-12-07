@@ -21,7 +21,7 @@
     wanT2vHighLora: 'Text-to-video Fast · high-noise LoRA', wanT2vLowLora: 'Text-to-video Fast · low-noise LoRA',
     ltxFaceIdCheckpoint: 'LTX Face ID checkpoint', ltxFaceIdTextEncoder: 'Gemma 3 text encoder', ltxFaceIdDistilledLora: 'LTX distilled LoRA', ltxFaceIdLora: 'Face ID LoRA', ltxFaceIdGemmaLora: 'Face ID Gemma LoRA',
     rifeModel: 'RIFE 4.9 interpolation model',
-    scailDiffusion: 'SCAIL 2 diffusion model', scailSam: 'SAM 3.1 Multiplex', scailClipVision: 'CLIP Vision H', scailLightxLora: 'LightX2V distillation LoRA',
+    scailDiffusion: 'SCAIL 2 diffusion model', scailSam: 'SAM 3.1 Multiplex', scailClipVision: 'CLIP Vision H', scailLightxLora: 'LightX2V distillation LoRA', smartMaskSam: 'Smart Select model (SAM 3.1)',
     upscaleModel: 'Neural upscale model', seedvr2Model: 'SeedVR2 model', upscaleVae: 'SeedVR2 VAE',
   };
   const setups = {
@@ -37,13 +37,14 @@
     scail: [['Direct motion transfer', { engine: 'scail' }]],
     wan: [['Image to video · Fast', { engine: 'wan', mode: 'i2v', quality: 'fast' }], ['Image to video · Quality', { engine: 'wan', mode: 'i2v', quality: 'quality' }],
       ['Text to video · Fast', { engine: 'wan', mode: 't2v', quality: 'fast' }], ['Text to video · Quality', { engine: 'wan', mode: 't2v', quality: 'quality' }]],
+    smartMask: [['Smart Select', { engine: 'smart_mask' }]],
     upscale: [['SeedVR2', { engine: 'upscale', method: 'seedvr2' }], ['Neural model', { engine: 'upscale', method: 'neural' }]],
   };
-  const families = [['krea2', 'Krea 2'], ['klein', 'Flux Klein'], ['qwen', 'Qwen Edit'], ['qwen21', 'Qwen Image 2.1'], ['h3', 'MiniMax H3'], ['ltx25', 'LTX 2.5'], ['eros', '10Eros'], ['wan', 'Wan 2.2'], ['scail', 'SCAIL 2'], ['ltx_faceid', 'LTX Face ID'], ['rife', 'RIFE Smooth'], ['upscale', 'Upscaling']];
+  const families = [['krea2', 'Krea 2'], ['klein', 'Flux Klein'], ['qwen', 'Qwen Edit'], ['qwen21', 'Qwen Image 2.1'], ['h3', 'MiniMax H3'], ['ltx25', 'LTX 2.5'], ['eros', '10Eros'], ['wan', 'Wan 2.2'], ['scail', 'SCAIL 2'], ['ltx_faceid', 'LTX Face ID'], ['rife', 'RIFE Smooth'], ['smartMask', 'Smart Select'], ['upscale', 'Upscaling']];
   let snapshot, plan, chosenRole, returnFocus, pickerFocus, timer, busy = '', renderedLibrary, lastDownloadError;
   let viewRevision = 0, stateRevision = 0, reviewRevision = 0, reviewOptions = null, cancelling = false;
   const gigabytes = (bytes) => `${(Math.max(0, Number(bytes) || 0) / 1e9).toFixed(2)} GB`;
-  const familyOf = (options) => options?.engine === 'ltx25_alpha' ? 'ltx25' : options?.engine === 'depth_preview' ? 'krea2' : options?.engine;
+  const familyOf = (options) => options?.engine === 'ltx25_alpha' ? 'ltx25' : options?.engine === 'depth_preview' ? 'krea2' : options?.engine === 'smart_mask' ? 'smartMask' : options?.engine;
   const setupTitle = (options = {}) => {
     const family = familyOf(options), label = families.find(([id]) => id === family)?.[1] || 'Model setup';
     if (options.engine === 'ltx_faceid') return 'LTX Face ID · existing files';
