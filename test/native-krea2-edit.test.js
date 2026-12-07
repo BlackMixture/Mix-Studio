@@ -51,13 +51,14 @@ test('the Studio form maps Krea 2 Edit onto the built-in engine', () => {
   assert.throws(() => legacyRequest('/api/generate', { mode: 'edit', editEngine: 'krea2ref', refImages: ['a.png'], prompt: 'x', editOutpaint: true }, library, null, {}), /Choose Krea 2 to expand/);
 });
 
-test('Krea 2 Edit is offered only when the Identity Edit LoRA is in the model library', () => {
+test('Krea 2 Edit readiness follows the Identity Edit LoRA in the model library', () => {
   const library = read('lib/model-library.js');
   assert.match(library, /'krea2DepthLora', 'krea2IdentityLora',/);
   assert.match(library, /\/\^krea\[_-\]\?2\[_-\]identity\[_-\]edit\/\.test\(lower\)\) roles\.push\('krea2IdentityLora'\)/);
   assert.match(library, /if \(opts\.identityEdit\) need\('krea2IdentityLora', 'identityLora'\);/);
-  assert.match(read('lib/native-ui-compat.js'), /features\['edit\.krea2ref'\] = \(library\?\.files \|\| \[\]\)\.some\(\(file\) => file\.roles\.includes\('krea2IdentityLora'\)\);/);
-  assert.match(read('public/native-adapter.js'), /if \(key === 'edit\.krea2ref'\) return snapshot\?\.library\?\.files\?\.some\(\(file\) => file\.roles\?\.includes\('krea2IdentityLora'\)\) === true;/);
+  assert.match(library, /\['krea2-identity', 'krea2', \{ identityEdit: true \}\]/);
+  assert.match(read('public/native-adapter.js'), /return \{ engine: 'krea2', identityEdit: true \};/);
+  assert.match(read('lib/native-model-downloads.js'), /\.\.\.\(opts\.identityEdit \? \['krea2IdentityLora'\] : \[\]\)/);
 });
 
 test('the engine runs Krea 2 Edit with the vendored nodes and credits them', () => {
@@ -97,7 +98,7 @@ test('Krea 2 Remix takes up to four references, samples without CFG and needs no
   }
   assert.match(fs.readFileSync(path.join(root, 'third-party/conditioning-rebalance/LICENSE'), 'utf8'), /Apache License/);
   assert.match(read('lib/native-ui-compat.js'), /'edit\.krea2remix': true/);
-  assert.match(read('public/native-adapter.js'), /'edit\.krea2', 'edit\.krea2remix', 'edit\.qwen'/);
+  assert.match(read('public/native-adapter.js'), /'edit\.krea2', 'edit\.krea2remix', 'edit\.krea2ref', 'edit\.klein9', 'edit\.klein4', 'edit\.qwen'/);
 });
 test('Krea 2 style guidance generates from noise with one style image', () => {
   const request = generationRequest({ engine: 'krea2', prompt: 'A lighthouse at dawn', refImages: ['style.png'], imageGuideMode: 'style', styleStrength: 1.4, width: 1344, height: 768 });

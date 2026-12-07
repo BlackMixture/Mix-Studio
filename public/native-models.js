@@ -7,7 +7,7 @@
   const roles = {
     krea2Diffusion: 'Krea 2 Turbo', krea2RawDiffusion: 'Krea 2 Raw', krea2TextEncoder: 'Text encoder', krea2Vae: 'VAE', krea2TurboLora: 'Turbo LoRA',
     krea2DepthModel: 'DA3 Large depth model', krea2DepthLora: 'Depth Control LoRA', krea2IdentityLora: 'Identity Edit LoRA · Krea 2 Edit',
-    kleinDiffusion: 'FLUX.2 Klein model', kleinTextEncoder: 'Qwen3 text encoder · Klein', kleinVae: 'FLUX.2 VAE',
+    klein9Diffusion: 'Klein 9B model', klein9TextEncoder: 'Qwen3 8B text encoder · Klein 9B', klein4Diffusion: 'Klein 4B model', klein4TextEncoder: 'Qwen3 4B text encoder · Klein 4B', kleinVae: 'FLUX.2 VAE',
     h3Diffusion: 'First / last frame', h3ReferenceDiffusion: 'Reference model', h3TextEncoder: 'Text encoder', h3VideoVae: 'Video VAE', h3AudioVae: 'Audio VAE', h3TurboLora: 'Frames Turbo LoRA', h3ReferenceTurboLora: 'Reference Turbo LoRA',
     qwen21Diffusion: 'Qwen Image 2.1 transformer', qwen21TextEncoder: 'Qwen Image 2.1 text encoder', qwen21Vae: 'Qwen Image 2.1 VAE',
     qwenDiffusion: 'Qwen Image Edit 2511', qwenTextEncoder: 'Text encoder', qwenVae: 'VAE', qwenLightningLora: 'Lightning LoRA · Fast mode',
@@ -25,7 +25,8 @@
     upscaleModel: 'Neural upscale model', seedvr2Model: 'SeedVR2 model', upscaleVae: 'SeedVR2 VAE',
   };
   const setups = {
-    krea2: [['Turbo', { engine: 'krea2', turbo: true }], ['Raw', { engine: 'krea2', turbo: false }], ['Depth guide', { engine: 'krea2', imageGuideMode: 'depth' }]],
+    krea2: [['Turbo', { engine: 'krea2', turbo: true }], ['Raw', { engine: 'krea2', turbo: false }], ['Depth guide', { engine: 'krea2', imageGuideMode: 'depth' }], ['Krea 2 Edit', { engine: 'krea2', identityEdit: true }]],
+    klein: [['Klein 9B', { engine: 'klein', variant: 'klein9' }], ['Klein 4B', { engine: 'klein', variant: 'klein4' }]],
     qwen21: [['Qwen Image 2.1', { engine: 'qwen21' }]],
     qwen: [['Fast', { engine: 'qwen', quality: 'fast' }], ['Quality', { engine: 'qwen', quality: 'quality' }]],
     h3: [['Frames · Turbo', { engine: 'h3', mode: 'frames', turbo: true }], ['Reference · Turbo', { engine: 'h3', mode: 'reference', turbo: true }]],
@@ -38,7 +39,7 @@
       ['Text to video · Fast', { engine: 'wan', mode: 't2v', quality: 'fast' }], ['Text to video · Quality', { engine: 'wan', mode: 't2v', quality: 'quality' }]],
     upscale: [['SeedVR2', { engine: 'upscale', method: 'seedvr2' }], ['Neural model', { engine: 'upscale', method: 'neural' }]],
   };
-  const families = [['krea2', 'Krea 2'], ['qwen', 'Qwen Edit'], ['qwen21', 'Qwen Image 2.1'], ['h3', 'MiniMax H3'], ['ltx25', 'LTX 2.5'], ['eros', '10Eros'], ['wan', 'Wan 2.2'], ['scail', 'SCAIL 2'], ['ltx_faceid', 'LTX Face ID'], ['rife', 'RIFE Smooth'], ['upscale', 'Upscaling']];
+  const families = [['krea2', 'Krea 2'], ['klein', 'Flux Klein'], ['qwen', 'Qwen Edit'], ['qwen21', 'Qwen Image 2.1'], ['h3', 'MiniMax H3'], ['ltx25', 'LTX 2.5'], ['eros', '10Eros'], ['wan', 'Wan 2.2'], ['scail', 'SCAIL 2'], ['ltx_faceid', 'LTX Face ID'], ['rife', 'RIFE Smooth'], ['upscale', 'Upscaling']];
   let snapshot, plan, chosenRole, returnFocus, pickerFocus, timer, busy = '', renderedLibrary, lastDownloadError;
   let viewRevision = 0, stateRevision = 0, reviewRevision = 0, reviewOptions = null, cancelling = false;
   const gigabytes = (bytes) => `${(Math.max(0, Number(bytes) || 0) / 1e9).toFixed(2)} GB`;
@@ -53,6 +54,8 @@
     if (options.engine === 'wan') return `Wan 2.2 · ${options.mode === 'i2v' ? 'Image to video' : 'Text to video'} · ${options.quality === 'quality' ? 'Quality' : 'Fast'}`;
     if (options.engine === 'qwen' || options.engine === 'ltx25') return `${label} · ${options.quality === 'quality' ? 'Quality' : 'Fast'}`;
     if (options.engine === 'h3') return `${label} · ${options.mode === 'reference' ? 'Reference' : 'Frames'}${options.turbo ? ' · Turbo' : ''}`;
+    if (options.engine === 'klein') return `${label} · ${options.variant === 'klein4' ? '4B' : '9B'}`;
+    if (options.engine === 'krea2' && options.identityEdit) return `${label} · Edit`;
     if (options.engine === 'krea2') return `${label} · ${options.turbo === false ? 'Raw' : 'Turbo'}`;
     if (options.engine === 'upscale') return options.method === 'seedvr2' ? 'SeedVR2' : options.method === 'lanczos' ? 'Resize' : 'Neural upscale';
     return label;

@@ -32,7 +32,7 @@ The code is in `native-engine/smart_plan_backend.py` (the worker backend), `lib/
 
 ### Krea 2 Edit in the built-in engine
 
-Krea 2 Edit keeps one or two reference images recognisable while the prompt changes the scene. It appears in Edit once the Identity Edit LoRA (`krea2_identity_edit_v1_2.safetensors`) is in a model folder. Mix Studio finds it by name. The output takes the shape of the first reference at about 1.3 megapixels unless the aspect override is on. Masks, Expand, regions and negative prompts stay with plain Krea 2.
+Krea 2 Edit keeps one or two reference images recognisable while the prompt changes the scene. It needs the Identity Edit LoRA (`krea2_identity_edit_v1_2.safetensors`). Mix Studio finds it by name in your model folders, or downloads it from Models and storage. The output takes the shape of the first reference at about 1.3 megapixels unless the aspect override is on. Masks, Expand, regions and negative prompts stay with plain Krea 2.
 
 The engine uses the nodes from [comfyui-krea2edit](https://github.com/lbouaraba/comfyui-krea2edit) (Apache 2.0), included unmodified as `native-engine/krea2edit_nodes.py`. The notice is in `third-party/krea2edit`.
 
@@ -42,7 +42,7 @@ Style guidance in Create is built in as well: one style image steers a picture g
 
 ### Flux Klein editing in the built-in engine
 
-Klein 9B and 4B edit one to three reference images in four steps. Each appears in Edit when its three files are in a model folder: the Klein model (`flux-2-klein-9b-fp8.safetensors` or `flux-2-klein-4b.safetensors`), the matching Qwen3 encoder (`qwen_3_8b` for 9B, `qwen_3_4b` for 4B) and `flux2-vae.safetensors`. Masks, Expand and the Preserve composite are not built in for Klein yet. Use Krea 2 or Qwen Edit for those.
+Klein 9B and 4B edit one to three reference images in four steps. Each needs three files, which Mix Studio finds in your model folders or downloads from Models and storage (Klein 9B is gated on Hugging Face, so it needs accepted terms and a read token): the Klein model (`flux-2-klein-9b-fp8.safetensors` or `flux-2-klein-4b.safetensors`), the matching Qwen3 encoder (`qwen_3_8b` for 9B, `qwen_3_4b` for 4B) and `flux2-vae.safetensors`. Masks, Expand and the Preserve composite are not built in for Klein yet. Use Krea 2 or Qwen Edit for those.
 
 ## Run from source
 

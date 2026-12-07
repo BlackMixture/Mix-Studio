@@ -649,6 +649,73 @@
       "source": "https://huggingface.co/Comfy-Org/Qwen-Image-2.1/blob/0217efd1d9c9452e84f6448903d6e21bfa171ffd/vae/qwen_image_2.1_vae_bf16.safetensors",
       "license": "qwen-research (research and evaluation only)",
       "licenseUrl": "https://huggingface.co/Qwen/Qwen-Image-2.1/blob/d26bb61231c349cf6b7896fa83353113880e1ba3/LICENSE"
+    },
+    {
+      "role": "krea2IdentityLora",
+      "name": "krea2_identity_edit_v1_2.safetensors",
+      "repo": "conradlocke/krea2-identity-edit",
+      "revision": "f33b26291c640e8ec50b0da420bfee3c9a660daa",
+      "file": "krea2_identity_edit_v1_2.safetensors",
+      "bytes": 1828256432,
+      "sha256": "6adf9a69cc9502d286db7b69964d37da7e9cfe4b05b4d004bc275f087d3fd3cf",
+      "url": "https://huggingface.co/conradlocke/krea2-identity-edit/resolve/f33b26291c640e8ec50b0da420bfee3c9a660daa/krea2_identity_edit_v1_2.safetensors",
+      "source": "https://huggingface.co/conradlocke/krea2-identity-edit/blob/f33b26291c640e8ec50b0da420bfee3c9a660daa/krea2_identity_edit_v1_2.safetensors"
+    },
+    {
+      "role": "klein9Diffusion",
+      "name": "flux-2-klein-9b-fp8.safetensors",
+      "repo": "black-forest-labs/FLUX.2-klein-9b-fp8",
+      "revision": "4d7225e69b516f7dc74779d1f6602abbe6ab4647",
+      "file": "flux-2-klein-9b-fp8.safetensors",
+      "bytes": 9433061528,
+      "sha256": "865ba09f5b4c3cbd3468a4bd3acb9fcb2f8740c54317482f0bcd4ed1d3655cee",
+      "url": "https://huggingface.co/black-forest-labs/FLUX.2-klein-9b-fp8/resolve/4d7225e69b516f7dc74779d1f6602abbe6ab4647/flux-2-klein-9b-fp8.safetensors",
+      "source": "https://huggingface.co/black-forest-labs/FLUX.2-klein-9b-fp8/blob/4d7225e69b516f7dc74779d1f6602abbe6ab4647/flux-2-klein-9b-fp8.safetensors",
+      "access": "gated"
+    },
+    {
+      "role": "klein9TextEncoder",
+      "name": "qwen_3_8b_fp8mixed.safetensors",
+      "repo": "Comfy-Org/flux2-klein-9B",
+      "revision": "1138ce884c8e977cdacacbe779784fec4426bb3f",
+      "file": "split_files/text_encoders/qwen_3_8b_fp8mixed.safetensors",
+      "bytes": 8664848742,
+      "sha256": "abad16806e0cbabc54e0325d6565847443fe396d5f0be38bb3cd3fe75a1201d6",
+      "url": "https://huggingface.co/Comfy-Org/flux2-klein-9B/resolve/1138ce884c8e977cdacacbe779784fec4426bb3f/split_files/text_encoders/qwen_3_8b_fp8mixed.safetensors",
+      "source": "https://huggingface.co/Comfy-Org/flux2-klein-9B/blob/1138ce884c8e977cdacacbe779784fec4426bb3f/split_files/text_encoders/qwen_3_8b_fp8mixed.safetensors"
+    },
+    {
+      "role": "klein4Diffusion",
+      "name": "flux-2-klein-4b.safetensors",
+      "repo": "black-forest-labs/FLUX.2-klein-4B",
+      "revision": "e7b7dc27f91deacad38e78976d1f2b499d76a294",
+      "file": "flux-2-klein-4b.safetensors",
+      "bytes": 7751105712,
+      "sha256": "ec3d4e733a771f61c052fb4856c48b336c55eaf2c65487c2a1faeb9bbda7a343",
+      "url": "https://huggingface.co/black-forest-labs/FLUX.2-klein-4B/resolve/e7b7dc27f91deacad38e78976d1f2b499d76a294/flux-2-klein-4b.safetensors",
+      "source": "https://huggingface.co/black-forest-labs/FLUX.2-klein-4B/blob/e7b7dc27f91deacad38e78976d1f2b499d76a294/flux-2-klein-4b.safetensors"
+    },
+    {
+      "role": "klein4TextEncoder",
+      "name": "qwen_3_4b.safetensors",
+      "repo": "Comfy-Org/vae-text-encorder-for-flux-klein-4b",
+      "revision": "5b3abca5c0dc1ecd4eaf3340868d09063fc1c965",
+      "file": "split_files/text_encoders/qwen_3_4b.safetensors",
+      "bytes": 8044982048,
+      "sha256": "6c671498573ac2f7a5501502ccce8d2b08ea6ca2f661c458e708f36b36edfc5a",
+      "url": "https://huggingface.co/Comfy-Org/vae-text-encorder-for-flux-klein-4b/resolve/5b3abca5c0dc1ecd4eaf3340868d09063fc1c965/split_files/text_encoders/qwen_3_4b.safetensors",
+      "source": "https://huggingface.co/Comfy-Org/vae-text-encorder-for-flux-klein-4b/blob/5b3abca5c0dc1ecd4eaf3340868d09063fc1c965/split_files/text_encoders/qwen_3_4b.safetensors"
+    },
+    {
+      "role": "kleinVae",
+      "name": "flux2-vae.safetensors",
+      "repo": "Comfy-Org/flux2-dev",
+      "revision": "9630c1b4b6e690497ae0c19bb6b1b35d4ebedcb7",
+      "file": "split_files/vae/flux2-vae.safetensors",
+      "bytes": 336213556,
+      "sha256": "d64f3a68e1cc4f9f4e29b6e0da38a0204fe9a49f2d4053f0ec1fa1ca02f9c4b5",
+      "url": "https://huggingface.co/Comfy-Org/flux2-dev/resolve/9630c1b4b6e690497ae0c19bb6b1b35d4ebedcb7/split_files/vae/flux2-vae.safetensors",
+      "source": "https://huggingface.co/Comfy-Org/flux2-dev/blob/9630c1b4b6e690497ae0c19bb6b1b35d4ebedcb7/split_files/vae/flux2-vae.safetensors"
     }
   ]
 }

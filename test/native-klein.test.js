@@ -41,12 +41,14 @@ test('the Studio form maps both Klein models onto the built-in engine and tolera
 
 test('the model library pairs each Klein model with its encoder', () => {
   const library = read('lib/model-library.js');
-  assert.match(library, /'kleinDiffusion', 'kleinTextEncoder', 'kleinVae',/);
-  assert.match(library, /roles\.push\('kleinDiffusion'\);/);
-  assert.match(library, /const variant = opts\.variant === 'klein4' \? \[\/4b\/i, \/4b\/i\] : \[\/9b\/i, \/8b\/i\];/);
-  const compat = read('lib/native-ui-compat.js');
-  assert.match(compat, /features\['edit\.klein9'\] = kleinFile\('kleinDiffusion', \/9b\/i\) && kleinFile\('kleinTextEncoder', \/8b\/i\) && kleinFile\('kleinVae', \/\.\/\);/);
-  assert.match(read('public/native-adapter.js'), /if \(key === 'edit\.klein9' \|\| key === 'edit\.klein4'\) \{/);
+  assert.match(library, /'klein9Diffusion', 'klein9TextEncoder', 'klein4Diffusion', 'klein4TextEncoder', 'kleinVae',/);
+  assert.match(library, /roles\.push\(kleinModel\[1\] === '9b' \? 'klein9Diffusion' : 'klein4Diffusion'\);/);
+  assert.match(library, /roles\.push\(kleinEncoder\[1\] === '8b' \? 'klein9TextEncoder' : 'klein4TextEncoder'\);/);
+  assert.match(library, /need\(variant \+ 'Diffusion', 'diffusion'\); need\(variant \+ 'TextEncoder', 'textEncoder'\); need\('kleinVae', 'vae'\);/);
+  assert.match(library, /\['klein9', 'klein', \{ variant: 'klein9' \}\], \['klein4', 'klein', \{ variant: 'klein4' \}\]/);
+  const adapter = read('public/native-adapter.js');
+  assert.match(adapter, /return \{ engine: 'klein', variant: state\.editEngine \};/);
+  assert.match(adapter, /choice\.engine === 'klein' \? \(choice\.variant === 'klein4' \? 'klein4' : 'klein9'\) : choice\.identityEdit \? 'krea2-identity' :/, 'readiness follows the models each editor needs');
 });
 
 test('the worker runs Klein from safetensors on the FLUX.2 schedule', () => {
@@ -68,4 +70,25 @@ test('camera moves are written into the prompt for the built-in video engines th
   }
   const h3 = legacyRequest('/api/animate', { ...base, engine: 'h3' }, { files: [] }, null, {});
   assert.equal(h3.prompt, 'A boat sails', 'H3 takes motion from its references, so the chips are ignored');
+});
+test('the model setup offers downloads for the new editors', () => {
+  const { modelSetupRequest } = require('../lib/native-model-setup');
+  assert.deepEqual(modelSetupRequest({ engine: 'klein', variant: 'klein4' }), { engine: 'klein', options: { variant: 'klein4' } });
+  assert.deepEqual(modelSetupRequest({ engine: 'krea2', identityEdit: true }), { engine: 'krea2', options: { identityEdit: true } });
+  assert.throws(() => modelSetupRequest({ engine: 'klein', variant: 'klein12' }), { code: 'model_setup_invalid' });
+  const catalog = JSON.parse(read('native-engine/download-catalog.json'));
+  const byRole = Object.fromEntries(catalog.assets.map((asset) => [asset.role, asset]));
+  for (const role of ['krea2IdentityLora', 'klein9Diffusion', 'klein9TextEncoder', 'klein4Diffusion', 'klein4TextEncoder', 'kleinVae']) {
+    assert.ok(byRole[role], role + ' is in the download catalog');
+    assert.match(byRole[role].revision, /^[a-f0-9]{40}$/);
+  }
+  assert.equal(byRole.klein9Diffusion.access, 'gated', 'Klein 9B needs accepted terms and a token');
+  assert.equal(byRole.kleinVae.name, 'flux2-vae.safetensors');
+  const downloads = read('lib/native-model-downloads.js');
+  assert.match(downloads, /return \[variant \+ 'Diffusion', variant \+ 'TextEncoder', 'kleinVae'\];/);
+  const access = read('lib/native-model-access.js');
+  for (const repo of ['conradlocke/krea2-identity-edit', 'black-forest-labs/FLUX.2-klein-9b-fp8', 'Comfy-Org/flux2-dev']) assert.ok(access.includes(`'${repo}'`), repo);
+  const sheet = read('public/native-models.js');
+  assert.match(sheet, /klein: \[\['Klein 9B', \{ engine: 'klein', variant: 'klein9' \}\], \['Klein 4B', \{ engine: 'klein', variant: 'klein4' \}\]\],/);
+  assert.match(sheet, /\['Krea 2 Edit', \{ engine: 'krea2', identityEdit: true \}\]/);
 });

@@ -4,15 +4,10 @@
   else root.MixNativeAdapter = adapter;
 })(typeof window === 'object' ? window : globalThis, function () {
   'use strict';
-  const supported = new Set(['image.krea2', 'edit.krea2', 'edit.krea2remix', 'edit.qwen', 'video.h3', 'video.ltx25', 'video.eros', 'video.wan', 'video.scail']);
+  const supported = new Set(['image.krea2', 'edit.krea2', 'edit.krea2remix', 'edit.krea2ref', 'edit.klein9', 'edit.klein4', 'edit.qwen', 'video.h3', 'video.ltx25', 'video.eros', 'video.wan', 'video.scail']);
   function feature(key, snapshot) {
     if (key === 'video.ltxFaceId') return snapshot?.capabilities?.faceIdentity === true;
     // Krea 2 Edit needs the Identity Edit LoRA in the model library.
-    if (key === 'edit.klein9' || key === 'edit.klein4') {
-      const has = (role, pattern) => snapshot?.library?.files?.some((file) => file.roles?.includes(role) && pattern.test(file.name)) === true;
-      return has('kleinDiffusion', key === 'edit.klein9' ? /9b/i : /4b/i) && has('kleinTextEncoder', key === 'edit.klein9' ? /8b/i : /4b/i) && has('kleinVae', /./);
-    }
-    if (key === 'edit.krea2ref') return snapshot?.library?.files?.some((file) => file.roles?.includes('krea2IdentityLora')) === true;
     if (key === 'image.qwen21' || key === 'edit.qwen21') return snapshot?.capabilities?.qwen21?.[key.startsWith('image.') ? 'textToImage' : 'imageEdit'] === true;
     return /^(image|edit|video)\./.test(String(key)) ? supported.has(key) : true;
   }
@@ -82,6 +77,8 @@
   }
   function selection(state) {
     if ((state.view === 'edit' && state.editEngine === 'qwen21') || (state.view === 'create' && state.createMode === 'image' && state.imageEngine === 'qwen21')) return { engine: 'qwen21' };
+    if (state.view === 'edit' && ['klein9', 'klein4'].includes(state.editEngine)) return { engine: 'klein', variant: state.editEngine };
+    if (state.view === 'edit' && state.editEngine === 'krea2ref') return { engine: 'krea2', identityEdit: true };
     if (state.view === 'edit' && state.editEngine === 'qwen') return { engine: 'qwen', quality: state.qwenQuality === 'fast' ? 'fast' : 'quality' };
     if (state.view === 'video' && state.vidEngine === 'ltx25') return { engine: 'ltx25', quality: state.vidLtx25Quality ? 'quality' : 'fast' };
     if (state.view === 'video' && state.vidEngine === 'ltx_faceid') return { engine: 'ltx_faceid' };
@@ -100,7 +97,7 @@
     }
     if (choice.engine === 'qwen21' && !snapshot.capabilities?.qwen21) return { ready: false, message: 'Update Mix Studio to use Qwen Image 2.1. Check Models & storage.' };
     if (choice.engine === 'ltx_faceid' && snapshot.capabilities?.faceIdentity !== true) return { ready: false, message: 'Update Mix Studio to use Face ID.' };
-    const id = choice.engine === 'ltx_faceid' ? 'ltx-faceid' : ['rife', 'video_interpolate'].includes(choice.engine) ? 'rife' : choice.engine === 'qwen21' ? 'qwen21' : choice.engine === 'ltx25_alpha' ? (choice.alphaModelMode === 'int8' ? 'ltx25-alpha-int8' : 'ltx25-alpha') : choice.engine === 'wan' ? `wan-${choice.mode === 'i2v' ? 'i2v' : 't2v'}${choice.quality === 'quality' ? '-quality' : ''}`
+    const id = choice.engine === 'klein' ? (choice.variant === 'klein4' ? 'klein4' : 'klein9') : choice.identityEdit ? 'krea2-identity' : choice.engine === 'ltx_faceid' ? 'ltx-faceid' : ['rife', 'video_interpolate'].includes(choice.engine) ? 'rife' : choice.engine === 'qwen21' ? 'qwen21' : choice.engine === 'ltx25_alpha' ? (choice.alphaModelMode === 'int8' ? 'ltx25-alpha-int8' : 'ltx25-alpha') : choice.engine === 'wan' ? `wan-${choice.mode === 'i2v' ? 'i2v' : 't2v'}${choice.quality === 'quality' ? '-quality' : ''}`
       : choice.engine === 'ltx25' ? (choice.quality === 'quality' ? 'ltx25-quality' : 'ltx25') : choice.engine === 'qwen' ? (choice.quality === 'fast' ? 'qwen' : 'qwen-quality')
       : choice.engine === 'h3' ? (choice.mode === 'reference' ? 'h3-reference' : 'h3') : choice.engine === 'eros' ? 'eros' : choice.engine === 'scail' ? 'scail'
       : choice.engine === 'upscale' ? (choice.method === 'seedvr2' ? 'seedvr2' : 'upscale')
