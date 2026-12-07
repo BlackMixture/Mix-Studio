@@ -64,6 +64,9 @@ test('text requests share the planner job without the plan scaffolding', () => {
   const enhanced = { engine: 'ltx25', prompt: 'x', enhance: true, width: 1280, height: 768 };
   assert.throws(() => generationRequest(enhanced), /Enhance/);
   assert.equal(generationRequest(enhanced, { localPromptAi: true }).enhance, true, 'Enhance can use the built-in encoder for video');
+  const adapter = read('public/native-adapter.js');
+  assert.match(adapter, /if \(state\.builtInEnhanceView !== state\.view\) \{ state\.enhance = false; state\.builtInEnhanceView = state\.view; \}/, 'built-in Enhance starts off for video and edits');
+  assert.match(read('public/app.js'), /\$\('#animEnhance'\)\.classList\.remove\('active'\); \$\('#animEnhance'\)\.dataset\.builtInOff = '1';/);
   const studio = read('lib/native-studio.js');
   assert.match(studio, /return localPromptAi === true && \(params\.autoMotionPrompt === true \|\| !\(params\.engine === 'krea2' && !params\.refImages\?\.length\)\);/, 'Krea 2 text-to-image keeps its in-worker Enhance');
 });

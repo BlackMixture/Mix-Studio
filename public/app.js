@@ -30543,6 +30543,10 @@ function applyNativeAnimateControls() {
   $('#animAuto').hidden = !NativeAdapter.promptAvailable(lastMeta?.native, 'autoMotion');
   $('#animEnhance').hidden = !NativeAdapter.promptAvailable(lastMeta?.native, 'enhance');
   if ($('#animEnhance').hidden) $('#animEnhance').classList.remove('active');
+  else if (lastMeta?.native?.promptAi?.builtIn === true && lastMeta.native.promptAi.configured !== true && !$('#animEnhance').dataset.builtInOff) {
+    // The built-in encoder adds about a minute, so Enhance starts off here and stays a choice.
+    $('#animEnhance').classList.remove('active'); $('#animEnhance').dataset.builtInOff = '1';
+  }
   $('#animQuality').hidden = ['h3', 'eros'].includes(state.animEngine);
   if (['h3', 'eros'].includes(state.animEngine)) $('#animQuality').classList.remove('active');
   $('#animAudioChip').hidden = !['ltx25', 'eros'].includes(state.animEngine);
