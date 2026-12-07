@@ -16,7 +16,7 @@ On first launch they pick one of three setups. They can change it later in Setti
 
 Models are not bundled. People add folders they already have or download from Models & storage.
 
-Not in the built-in engine yet: Klein editing, Krea 2 reference and Remix, LTX 2.3, LTX video edit, Wan Animate 2, Director, Smart mode, photo to 3D, camera motion guides, 4K output, H3 long context, SCAIL chunked and Infinity modes, image batches and style guidance. Choose ComfyUI compatibility for those.
+Not in the built-in engine yet: Klein editing, Krea 2 reference and Remix, LTX 2.3, LTX video edit, Wan Animate 2, Director, Smart mode, photo to 3D, camera motion guides, 4K output, H3 long context, SCAIL chunked and Infinity modes, image batches and style guidance. The goal is for the built-in engine to cover all of these so the app does not rely on ComfyUI. Until then, ComfyUI compatibility is the fallback.
 
 ## Run from source
 

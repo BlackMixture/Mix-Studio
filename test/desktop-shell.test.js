@@ -104,10 +104,10 @@ test('the built-in engine pins its tools by hash and ignores the host Python env
 test('people on the built-in engine are told where the other workflows are', () => {
   const html = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
   const settings = fs.readFileSync(path.join(__dirname, '..', 'public', 'desktop-settings.js'), 'utf8');
-  assert.match(html, /id="desktopEngineMoreWorkflows" hidden>[^<]*Director, Smart mode, Klein editing[^<]*ComfyUI compatibility/);
+  assert.match(html, /id="desktopEngineMoreWorkflows" hidden>Not in the built-in engine yet: Director, Smart mode, Klein editing/);
   assert.match(settings, /el\('desktopEngineMoreWorkflows'\)\.hidden = engineName !== 'Mix Studio' \|\| !view\.ready/);
   const launcher = fs.readFileSync(path.join(__dirname, '..', 'desktop', 'renderer', 'index.html'), 'utf8');
-  assert.match(launcher, /value="managed">[\s\S]{0,260}Every Mix Studio workflow, including Director, Smart mode, Klein editing and photo to 3D/);
+  assert.match(launcher, /value="managed">[\s\S]{0,260}For workflows the built-in engine does not cover yet/);
   assert.match(launcher, /value="native" checked>[\s\S]{0,260}Nothing else to install/);
 });
 test('the ComfyUI setup keeps its folders short enough for Windows path limits', () => {
