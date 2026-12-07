@@ -22,7 +22,7 @@ Not in the built-in engine yet: Klein editing, Krea 2 reference and Remix, LTX 2
 
 Smart mode runs without ComfyUI. Turn it on in Preferences, then use the Smart tab.
 
-- **Planning.** The selected Krea 2 text encoder (Qwen3-VL 4B) writes the production plan on the GPU. No cloud provider is needed. A plan takes roughly three to eight minutes. If a Prompt AI provider is connected in Preferences, Smart mode uses that instead, which is faster and plans better.
+- **Planning.** The selected Krea 2 text encoder (Qwen3-VL 4B) writes the production plan on the GPU. No cloud provider is needed. A plan takes about two to three minutes on an RTX 6000. If a Prompt AI provider is connected in Preferences, Smart mode uses that instead, which is faster and plans better.
 - **References.** Krea 2 makes each reference sheet.
 - **Clips.** MiniMax H3 reference mode renders each clip from those sheets.
 
