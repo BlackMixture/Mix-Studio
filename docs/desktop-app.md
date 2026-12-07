@@ -16,7 +16,7 @@ On first launch they pick one of three setups. They can change it later in Setti
 
 Models are not bundled. People add folders they already have or download from Models & storage.
 
-Not in the built-in engine yet: Klein masks and Expand, LTX 2.3, LTX video edit, Wan Animate 2, Director, photo to 3D, camera motion guides, 4K output, H3 long context, SCAIL chunked and Infinity modes, image batches and style guidance. The goal is for the built-in engine to cover all of these so the app does not rely on ComfyUI. Until then, ComfyUI compatibility is the fallback.
+Not in the built-in engine yet: Klein masks and Expand, LTX 2.3, LTX video edit, Wan Animate 2, Director, photo to 3D, camera motion guides, 4K output, H3 long context, SCAIL chunked and Infinity modes and image batches. The goal is for the built-in engine to cover all of these so the app does not rely on ComfyUI. Until then, ComfyUI compatibility is the fallback.
 
 ### Smart mode in the built-in engine
 
@@ -37,6 +37,8 @@ Krea 2 Edit keeps one or two reference images recognisable while the prompt chan
 The engine uses the nodes from [comfyui-krea2edit](https://github.com/lbouaraba/comfyui-krea2edit) (Apache 2.0), included unmodified as `native-engine/krea2edit_nodes.py`. The notice is in `third-party/krea2edit`.
 
 Krea 2 Remix is built in too. Up to four reference images steer a fresh image, with no extra model to download. It uses the conditioning code from [ComfyUI-Conditioning-Rebalance](https://github.com/nova452/ComfyUI-Conditioning-Rebalance) (Apache 2.0), included unmodified in `native-engine/krea2_rebalance`, with its notice in `third-party/conditioning-rebalance`.
+
+Style guidance in Create is built in as well: one style image steers a picture generated from noise. It uses [ComfyUI-Krea2-StyleTransfer](https://github.com/jieg9341-lab/ComfyUI-Krea2-StyleTransfer) (MIT) as `native-engine/krea2_style_nodes.py`, with one small change so it works with the newer inference core. The notice is in `third-party/krea2-style-transfer`.
 
 ### Flux Klein editing in the built-in engine
 

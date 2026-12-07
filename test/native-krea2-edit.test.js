@@ -99,3 +99,26 @@ test('Krea 2 Remix takes up to four references, samples without CFG and needs no
   assert.match(read('lib/native-ui-compat.js'), /'edit\.krea2remix': true/);
   assert.match(read('public/native-adapter.js'), /'edit\.krea2', 'edit\.krea2remix', 'edit\.qwen'/);
 });
+test('Krea 2 style guidance generates from noise with one style image', () => {
+  const request = generationRequest({ engine: 'krea2', prompt: 'A lighthouse at dawn', refImages: ['style.png'], imageGuideMode: 'style', styleStrength: 1.4, width: 1344, height: 768 });
+  assert.deepEqual([request.imageGuideMode, request.styleStrength, request.denoise], ['style', 1.4, 1]);
+  const base = { engine: 'krea2', prompt: 'x', refImages: ['style.png'], imageGuideMode: 'style' };
+  assert.equal(generationRequest(base).styleStrength, 1);
+  assert.throws(() => generationRequest({ ...base, refImages: [] }), /one style image/);
+  assert.throws(() => generationRequest({ ...base, denoise: 0.5 }), /denoise 1/);
+  assert.throws(() => generationRequest({ engine: 'krea2', prompt: 'x', styleStrength: 1 }), /requires style guidance/);
+  const mapped = legacyRequest('/api/generate', { mode: 't2i', imageEngine: 'krea2', prompt: 'x', imageName: 'style.png', imageGuideMode: 'style', styleStrength: 0.8,
+    width: 1024, height: 1024, steps: 8, cfg: 1, batch: 1, denoise: 0.6, loras: [] }, { files: [] }, null, {});
+  assert.deepEqual([mapped.engine, mapped.imageGuideMode, mapped.styleStrength, mapped.denoise, mapped.refImages.length], ['krea2', 'style', 0.8, 1, 1]);
+  assert.throws(() => legacyRequest('/api/generate', { mode: 'edit', editEngine: 'krea2', refImages: ['a.png'], prompt: 'x', imageGuideMode: 'style' }, { files: [] }, null, {}), /available in Create/);
+  const backend = read('native-engine/krea2_backend.py');
+  assert.match(backend, /from krea2_style_nodes import Krea2StyleReference, Krea2StyleTransfer/);
+  assert.match(backend, /sampler_name, scheduler = "euler_ancestral", "simple"/);
+  assert.match(backend, /"flowturbo_pc", 0\.5, 2\.5, 1\.04, 0\.0, 1\.0, 1\.1, 0\.85, "7-27"/);
+  const nodes = fs.readFileSync(path.join(root, 'native-engine/krea2_style_nodes.py'), 'utf8');
+  assert.match(nodes, /^# Vendored from https:\/\/github\.com\/jieg9341-lab\/ComfyUI-Krea2-StyleTransfer \(v1\.0\.2, commit 20c0c44\), MIT License\./);
+  assert.match(nodes, /transformer_options=transformer_options, \*\*kwargs\)/, 'the block patch passes on keywords newer cores send');
+  assert.doesNotMatch(nodes, /\r/);
+  assert.match(fs.readFileSync(path.join(root, 'third-party/krea2-style-transfer/LICENSE'), 'utf8'), /MIT License/);
+  assert.match(read('public/native-adapter.js'), /if \(!\['depth', 'style'\]\.includes\(state\.createGuideMode\)\) state\.createGuideMode = 'image';/);
+});

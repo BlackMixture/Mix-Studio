@@ -98,7 +98,7 @@ def validate(params):
     if not isinstance(params, dict):
         raise NativeError("invalid_params", "Generation parameters must be an object.")
     allowed = {"engine", "prompt", "negativePrompt", "width", "height", "seed", "steps", "cfg", "turbo",
-               "loras", "models", "outputPath", "jobId", "images", "mask", "maskPath", "maskExpand", "regions", "regionSettings", "batch", "scheduler", "sampler", "denoise", "turboLora", "outpaint", "enhance", "imageGuideMode", "depthStrength", "identityEdit", "refBoost", "remix"}
+               "loras", "models", "outputPath", "jobId", "images", "mask", "maskPath", "maskExpand", "regions", "regionSettings", "batch", "scheduler", "sampler", "denoise", "turboLora", "outpaint", "enhance", "imageGuideMode", "depthStrength", "identityEdit", "refBoost", "remix", "styleStrength"}
     if set(params) - allowed:
         raise NativeError("unsupported_params", "Unsupported Krea 2 parameters: " + ", ".join(sorted(set(params) - allowed)))
     if params.get("identityEdit") and params.get("remix"):
@@ -162,7 +162,18 @@ def validate(params):
     if regions and outpaint:
         raise NativeError("unsupported_feature", "Regional guidance and Expand cannot be combined in the native engine.")
     from depth_guide import validate_options
-    depth_options = validate_options({**params, "width": width, "height": height}, images, {**models, **files})
+    style_options = {}
+    guide_params = params
+    if params.get("imageGuideMode") == "style":
+        if len(images) != 1 or any(params.get(key) for key in ("mask", "maskPath", "outpaint", "regions", "enhance")):
+            raise NativeError("unsupported_feature", "Style guidance needs one style image and cannot be combined with masks, Expand, regions or Enhance.")
+        if "denoise" in params and params["denoise"] != 1:
+            raise NativeError("unsupported_feature", "Style guidance generates from noise with denoise 1.")
+        style_options = {"imageGuideMode": "style", "styleStrength": number(params.get("styleStrength", 1), "Style strength", 0, 2), "denoise": 1}
+        guide_params = {key: value for key, value in params.items() if key not in ("imageGuideMode", "styleStrength")}
+    elif "styleStrength" in params:
+        raise NativeError("invalid_params", "Style strength requires style guidance.")
+    depth_options = validate_options({**guide_params, "width": width, "height": height}, images, {**models, **files})
     return {"engine": "krea2", "prompt": prompt.strip(), "negativePrompt": negative, "width": width,
             "height": height, "seed": number(params.get("seed", 0), "seed", 0, 2 ** 53 - 1, True),
             "steps": number(params.get("steps", 8 if turbo else 12), "steps", 1, 100, True),
@@ -171,7 +182,7 @@ def validate(params):
             "regions": regions, "regionSettings": region_settings,
             "denoise": number(params.get("denoise", 0.45 if images else 1), "denoise", 0.05, 1), **mask,
             **({"outpaint": outpaint, "denoise": 1} if outpaint else {}),
-            **depth_options,
+            **depth_options, **style_options,
             "outputPath": output_file(params.get("outputPath"))}
 
 
@@ -192,7 +203,7 @@ class Krea2Backend:
     def generate(self, params, cancel, progress):
         if params.get("identityEdit") or params.get("remix"):
             return self._identity_edit(params, cancel, progress)
-        source, mask = (None, None) if params.get("imageGuideMode") == "depth" else source_and_mask(params, cancel)
+        source, mask = (None, None) if params.get("imageGuideMode") in ("depth", "style") else source_and_mask(params, cancel)
         try:
             return self._generate(params, cancel, progress, source, mask)
         finally:
@@ -263,7 +274,7 @@ class Krea2Backend:
             else:
                 negative = zero_conditioning(positive, torch.zeros_like)
             check_cancel(cancel)
-            if params["images"] and depth is None:
+            if params["images"] and depth is None and params.get("imageGuideMode") != "style":
                 progress("encoding-image", 0, params["steps"])
                 pixels = torch.from_numpy(np.array(source).astype(np.float32) / 255.0).unsqueeze(0)
                 latent = vae.encode(pixels)
@@ -275,13 +286,30 @@ class Krea2Backend:
             if params.get("regions"):
                 from regional import configure_regional
                 model = configure_regional(model, vae, params, cancel, progress)
+            sampler_name, scheduler = "euler", "beta"
+            if params.get("imageGuideMode") == "style":
+                # Style guidance: the style image steers attention while the picture is generated from noise.
+                from image_edit import read_rgb
+                from krea2_style_nodes import Krea2StyleReference, Krea2StyleTransfer
+                progress("encoding-image", 0, params["steps"])
+                style_image = read_rgb(params["images"][0])
+                try:
+                    if max(style_image.size) > 2048:
+                        style_image.thumbnail((2048, 2048), Image.Resampling.LANCZOS)
+                    style_pixels = torch.from_numpy(np.array(style_image).astype(np.float32) / 255.0).unsqueeze(0)
+                finally:
+                    style_image.close()
+                reference_latent = Krea2StyleReference().build(vae, {"samples": latent}, style_pixels, "crop", "lanczos")[0]
+                model = Krea2StyleTransfer().patch(model, reference_latent, positive, "custom", params["styleStrength"], 0.65, 1.0, 1.06,
+                                                   "flowturbo_pc", 0.5, 2.5, 1.04, 0.0, 1.0, 1.1, 0.85, "7-27")[0]
+                sampler_name, scheduler = "euler_ancestral", "simple"
 
             def callback(step, _x0, _x, total):
                 check_cancel(cancel)
                 progress("generating", step + 1, total)
 
             progress("generating", 0, params["steps"])
-            samples = comfy.sample.sample(model, noise, params["steps"], params["cfg"], "euler", "beta",
+            samples = comfy.sample.sample(model, noise, params["steps"], params["cfg"], sampler_name, scheduler,
                                           positive, negative, latent, denoise=params["denoise"] if params["images"] else 1,
                                           noise_mask=noise_mask,
                                           callback=callback, disable_pbar=True, seed=params["seed"])
@@ -307,6 +335,8 @@ class Krea2Backend:
             from regional import metadata as regional_metadata
             metadata["regions"] = regional_metadata(params["regions"])
             metadata["regionSettings"] = params["regionSettings"]
+        if params.get("imageGuideMode") == "style":
+            metadata.update(imageGuideMode="style", styleStrength=params["styleStrength"], sampler="euler_ancestral", scheduler="simple")
         if depth is not None:
             metadata.update(imageGuideMode="depth", depthStrength=params["depthStrength"], depthModel=Path(files["depth"]).name,
                             depthLora=Path(files["depthLora"]).name)

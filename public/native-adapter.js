@@ -147,7 +147,7 @@
       && !(state.createMode === 'smart' && typeof smartModeEnabled === 'function' && smartModeEnabled())) state.createMode = 'image';
     for (const region of state.regions || []) region.enhance = false;
     if (!enhanceAvailable(state, snapshot)) state.enhance = false;
-    if (state.createGuideMode !== 'depth') state.createGuideMode = 'image';
+    if (!['depth', 'style'].includes(state.createGuideMode)) state.createGuideMode = 'image';
     if (state.vidEngine === 'ltx_faceid' || !promptAvailable(snapshot, 'autoMotion')) state.vidAutoMotionPrompt = false;
     if (!['krea2', 'qwen'].includes(state.editEngine)) state.editOutpaint = false;
     state.editSequential = false;
