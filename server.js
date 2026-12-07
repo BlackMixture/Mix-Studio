@@ -1118,6 +1118,12 @@ async function resolveNativeInput(name, profileId, kind = 'image') {
 }
 const nativePromptAi = nativeEngine ? require('./lib/native-prompt-ai').createNativePromptAi({
   getProvider: configuredExternalLlm, getSettings: () => settings, resolveInput: resolveNativeInput,
+  // With no external provider chosen, the Krea 2 text encoder answers prompt-writing requests on this machine.
+  localAvailable: () => !!modelLibrary.snapshot().selections?.krea2TextEncoder,
+  localRequest: async ({ instruction, userInput, imageNames, maxTokens, profileId, signal }) => (await nativeStudio.smartPlan({
+    instruction, request: userInput, imageNames: (imageNames || []).slice(0, 8), mode: 'text',
+    maxTokens: Math.max(256, Math.min(8192, Math.round(Number(maxTokens) || 768))), seed: Math.floor(Math.random() * 2 ** 31),
+  }, profileId, { signal })).text,
 }) : null;
 const nativeStudio = nativeEngine ? require('./lib/native-studio').createNativeStudio({
   engine: nativeEngine,

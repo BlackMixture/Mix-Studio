@@ -56,7 +56,9 @@
   }
   function promptAvailable(snapshot, feature) {
     const ai = snapshot?.promptAi;
-    return ai?.configured === true && ['ollama', 'lmstudio', 'openai', 'gemini'].includes(ai.provider) && ai[feature] === true;
+    // The built-in encoder covers the prompt assistant and image descriptions without an external provider.
+    if (ai?.builtIn === true && ['revise', 'describe'].includes(feature)) return ai[feature] === true;
+    return ai?.configured === true && ['ollama', 'lmstudio', 'openai', 'gemini'].includes(ai.provider) && ai[feature === 'describe' ? 'autoMotion' : feature] === true;
   }
   function enhanceAvailable(state, snapshot) {
     if (state.view === 'video' && state.vidEngine === 'ltx_faceid') return false;

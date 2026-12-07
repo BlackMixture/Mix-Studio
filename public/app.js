@@ -619,8 +619,8 @@ function applyNativeControls() {
     'vidH3PromptGuideRewrite', 'strengthHuntBtn'];
   for (const id of hidden) { const element = $('#' + id); if (element) element.hidden = true; }
   for (const id of ['promptAssistantBtn', 'videoPromptAssistantBtn']) { const button = $('#' + id); if (button) button.hidden = !NativeAdapter.promptAvailable(lastMeta?.native, 'revise'); }
-  $('#createImageToPrompt').hidden = !NativeAdapter.promptAvailable(lastMeta?.native, 'autoMotion');
-  $('#vidMotionPromptBtn').hidden = !NativeAdapter.promptAvailable(lastMeta?.native, 'autoMotion');
+  $('#createImageToPrompt').hidden = !NativeAdapter.promptAvailable(lastMeta?.native, 'describe');
+  $('#vidMotionPromptBtn').hidden = !NativeAdapter.promptAvailable(lastMeta?.native, 'describe');
   $('#vidMotionPromptRow').hidden = !NativeAdapter.promptAvailable(lastMeta?.native, 'autoMotion') || !state.vidRef || ['scail', 'ltx-edit', 'wan-animate2'].includes(state.vidEngine) || h3ReferenceModeActive();
   $('#kreaMaskSmartMode').hidden = !NativeAdapter.smartSelectAvailable(lastMeta?.native);
   $('#kreaMaskSmartControls').hidden = state.kreaMaskTool !== 'smart' || !NativeAdapter.smartSelectAvailable(lastMeta?.native);

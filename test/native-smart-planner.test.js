@@ -29,7 +29,7 @@ function planner(overrides = {}) {
 
 test('Smart planning requests are bounded and reject model control tokens', () => {
   assert.deepEqual(smartPlanRequest({ instruction: 'Plan it', request: 'A robot folds a shirt' }),
-    { instruction: 'Plan it', request: 'A robot folds a shirt', maxTokens: 8192, seed: 0, imageNames: [] });
+    { instruction: 'Plan it', request: 'A robot folds a shirt', maxTokens: 8192, seed: 0, imageNames: [], mode: 'plan' });
   for (const imageNames of ['a.png', ['a.png', 'b.png', 'c.png'], ['../secret.png'], [5]]) {
     assert.throws(() => smartPlanRequest({ instruction: 'a', request: 'b', imageNames }), { code: 'smart_plan_invalid' });
   }
@@ -114,7 +114,7 @@ test('The worker registers the Smart planner backend everywhere engines are list
   assert.match(backend, /output_file\(params\.get\("outputPath"\), "\.txt"\)/);
   assert.match(backend, /reserved model tokens/);
   assert.match(backend, /PLAN_PREFILL = '\{\\n  "schemaVersion": 1,\\n  "title": "'/, 'the answer is started so the model writes a plan instead of repeating the schema');
-  assert.match(backend, /<\/think>\\n" \+ PLAN_PREFILL\)/);
+  assert.match(backend, /<\/think>\\n" \+ \(PLAN_PREFILL if params\["mode"\] == "plan" else ""\)\)/);
   assert.match(backend, /text = PLAN_PREFILL \+ text/);
   assert.match(read('server.js'), /MIX_SMART_PLAN_DEBUG === '1'/, 'raw plan text is only kept when diagnostics are switched on');
   assert.doesNotMatch(read('native-engine/smart_plan_backend.py'), /\r/, 'engine sources keep LF endings');

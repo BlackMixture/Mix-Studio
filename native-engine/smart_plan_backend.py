@@ -1,4 +1,8 @@
-"""Smart mode planning with the selected Krea 2 text encoder. No image is generated."""
+"""Text generation with the selected Krea 2 text encoder. No image is generated.
+
+Two modes share the encoder: "plan" writes a Smart mode production plan as JSON, and "text"
+answers a short prompt-writing request (revise a prompt, describe an image, write a motion prompt).
+"""
 import re
 import time
 from pathlib import Path
@@ -18,12 +22,15 @@ def capabilities():
 
 
 def validate(params):
-    allowed = {"engine", "models", "instruction", "request", "maxTokens", "seed", "outputPath", "jobId", "images"}
+    allowed = {"engine", "models", "instruction", "request", "maxTokens", "seed", "outputPath", "jobId", "images", "mode"}
     if not isinstance(params, dict) or set(params) - allowed or params.get("engine") != "smart_plan":
         raise NativeError("invalid_params", "Smart planning accepts an instruction, a request and a text encoder.")
+    mode = params.get("mode", "plan")
+    if mode not in ("plan", "text"):
+        raise NativeError("invalid_params", "Choose plan or text generation.")
     images = params.get("images", [])
-    if not isinstance(images, list) or len(images) > 2:
-        raise NativeError("invalid_params", "Smart planning reads up to two reference images.")
+    if not isinstance(images, list) or len(images) > (8 if mode == "text" else 2):
+        raise NativeError("invalid_params", "Too many reference images for this request.")
     models = params.get("models")
     if not isinstance(models, dict) or set(models) != {"textEncoder"}:
         raise NativeError("invalid_params", "Smart planning needs the Krea 2 text encoder.")
@@ -37,7 +44,7 @@ def validate(params):
     if isinstance(seed, bool) or not isinstance(seed, int) or seed < 0 or seed > 2 ** 31 - 1:
         raise NativeError("invalid_params", "seed must be a non-negative integer.")
     return {"engine": "smart_plan", "models": {"textEncoder": absolute_file(models["textEncoder"], "Text encoder", ".safetensors")},
-            "instruction": instruction, "request": request,
+            "instruction": instruction, "request": request, "mode": mode,
             "images": [absolute_file(value, "Reference image") for value in images],
             "maxTokens": number(params.get("maxTokens", 8192), "maxTokens", 256, 8192, True),
             "seed": seed, "outputPath": output_file(params.get("outputPath"), ".txt")}
@@ -56,7 +63,7 @@ def plan_text(text):
 
 
 def reference_image(paths):
-    """One image for the vision encoder: a single reference, or two side by side.
+    """One image for the vision encoder: a single reference, or several side by side.
 
     The planning instruction describes two references as the left and right panels of one
     composite separated by a narrow black divider, so that is exactly what is built here.
@@ -69,16 +76,18 @@ def reference_image(paths):
     try:
         for filename in paths:
             image = read_rgb(filename)
-            image.thumbnail((768, 768), Image.Resampling.LANCZOS)
+            image.thumbnail((768, 768) if len(paths) <= 2 else (448, 448), Image.Resampling.LANCZOS)
             panels.append(image)
         if len(panels) == 1:
             canvas = panels[0].copy()
         else:
             height = min(panel.height for panel in panels)
             scaled = [panel.resize((max(1, round(panel.width * height / panel.height)), height), Image.Resampling.LANCZOS) for panel in panels]
-            canvas = Image.new("RGB", (scaled[0].width + 16 + scaled[1].width, height), (0, 0, 0))
-            canvas.paste(scaled[0], (0, 0))
-            canvas.paste(scaled[1], (scaled[0].width + 16, 0))
+            canvas = Image.new("RGB", (sum(panel.width for panel in scaled) + 16 * (len(scaled) - 1), height), (0, 0, 0))
+            offset = 0
+            for panel in scaled:
+                canvas.paste(panel, (offset, 0))
+                offset += panel.width + 16
             for panel in scaled:
                 panel.close()
         try:
@@ -140,7 +149,7 @@ class SmartPlanBackend:
             vision = reference_image(params["images"]) if params["images"] else None
             formatted = ("<|im_start|>system\n" + params["instruction"] + "<|im_end|>\n<|im_start|>user\n"
                          + ("<|vision_start|><|image_pad|><|vision_end|>" if vision is not None else "") + params["request"]
-                         + "<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n" + PLAN_PREFILL)
+                         + "<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n" + (PLAN_PREFILL if params["mode"] == "plan" else ""))
             with torch.no_grad():
                 tokens = clip.tokenize(formatted, skip_template=True, min_length=1, thinking=False,
                                        **({"images": [vision]} if vision is not None else {}))
@@ -149,7 +158,7 @@ class SmartPlanBackend:
                                           seed=params["seed"], mtp=False)
                 check_cancel(cancel)
                 text = plan_text(clip.decode(generated, skip_special_tokens=False))
-                if text and not text.lstrip().startswith("{"):
+                if text and params["mode"] == "plan" and not text.lstrip().startswith("{"):
                     text = PLAN_PREFILL + text
         except NativeError:
             raise

@@ -30,6 +30,10 @@ The built-in planner is a small model. It follows a short brief well, but expect
 
 The code is in `native-engine/smart_plan_backend.py` (the worker backend), `lib/native-smart-planner.js` (the job) and the Smart routes in `server.js`.
 
+### Prompt help without a provider
+
+With no Prompt AI provider chosen in Preferences, the Krea 2 text encoder answers prompt-writing requests on the GPU: the prompt assistant (revise a prompt), turning an image into a prompt, and writing a motion prompt from an image. Each takes a few seconds once the encoder is loaded. Enhance and Auto Motion during a generation still use an external provider (Ollama, LM Studio, OpenAI or Gemini), apart from Krea 2 text-to-image Enhance, which was already built in.
+
 ### Krea 2 Edit in the built-in engine
 
 Krea 2 Edit keeps one or two reference images recognisable while the prompt changes the scene. It needs the Identity Edit LoRA (`krea2_identity_edit_v1_2.safetensors`). Mix Studio finds it by name in your model folders, or downloads it from Models and storage. The output takes the shape of the first reference at about 1.3 megapixels unless the aspect override is on. Masks, Expand, regions and negative prompts stay with plain Krea 2.
