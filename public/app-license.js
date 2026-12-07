@@ -53,6 +53,8 @@
     }
     function render() {
       const view = describe(snapshot || {});
+      // Free builds have no plans to show, so the License entry appears only when licensing is switched on.
+      entry.hidden = !(snapshot && view.enabled);
       text('settingsLicenseSummary', snapshot ? view.summary : 'Plans and activation');
       text('appLicenseState', snapshot ? view.label : error ? 'Status unavailable' : 'Checking…');
       el('appLicenseState').dataset.state = view.state;
@@ -203,7 +205,7 @@
       settingsVisible = active;
     });
     for (const target of [sheet, settings, system]) if (target) observer.observe(target, { attributes: true, attributeFilter: ['class', 'hidden'] });
-    render();
+    render(); void refresh();
     return { open, refresh, close, dispose() { observer.disconnect(); ++revision; clearPrivate(); } };
   }
   return { describe, safeLink, mount };

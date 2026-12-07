@@ -57,3 +57,12 @@ test('the panel is wired into the app shell and a locked feature opens it', () =
   assert.match(read('app.js'), /res\.status === 403 && data\.code === 'supporter_required'\) void window\.MixSupporter\?\.open\(\)/);
   assert.match(read('supporter-access.css'), /min-height: 44px/, 'controls keep a comfortable touch size');
 });
+test('free builds do not show a License entry', () => {
+  const html = read('index.html'), license = read('app-license.js');
+  assert.match(html, /id="settingsLicense"[^>]*\shidden>/);
+  assert.match(license, /entry\.hidden = !\(snapshot && view\.enabled\)/);
+  const { describe: describeLicense } = require('../public/app-license.js');
+  assert.equal(describeLicense({ enabled: false, state: 'preview', owner: true }).enabled, false);
+  assert.equal(describeLicense({ enabled: true, state: 'needs_license', owner: true }).enabled, true);
+  assert.equal(JSON.parse(read('app-license-config.json')).mode, 'preview', 'the shipped build does not require a license');
+});
