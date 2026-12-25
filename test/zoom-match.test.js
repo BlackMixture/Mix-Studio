@@ -127,7 +127,7 @@ test('edit results compare against their original with the lightbox zoom (#64)',
   assert.match(app, /addEventListener\('popstate', \(\) => \{\s*if \(\$\('#compare'\)\.classList\.contains\('show'\)\) \{ \$\('#compare'\)\.classList\.remove\('show'\); restoreCompareFocus\(\); return; \}/);
   // Keyboard users land in Compare, can leave it with Escape, and return to
   // the control that opened it.
-  assert.match(app, /function openCompare\(it, focus = null\)[\s\S]*?compareState\.returnFocus = document\.activeElement[\s\S]*?\$\('#cmpClose'\)\.focus\(\{ preventScroll: true \}\);\r?\n\}/);
+  assert.match(app, /function openCompare\(it, focus = null\)[\s\S]*?compareState\.returnFocus = document\.activeElement[\s\S]*?focusIconControlSilently\(\$\('#cmpClose'\)\);\r?\n\}/);
   assert.match(app, /document\.addEventListener\('keydown', \(event\) => \{\s*if \(event\.key !== 'Escape' \|\| event\.defaultPrevented \|\| !\$\('#compare'\)\.classList\.contains\('show'\)\) return;\s*event\.preventDefault\(\);\s*\$\('#cmpClose'\)\.click\(\);/);
   assert.match(app, /function restoreCompareFocus\(\)[\s\S]*?next\.focus\(\{ preventScroll: true \}\);/);
   // Zooming or panning before the images load keeps the user's own view.

@@ -133,6 +133,15 @@ Reopen **Generation setup** from **Advanced Settings → General** to change the
 
 MiniMax H3 setup is split into two independent groups. The standard group installs FL2VA, the Qwen3-VL encoder, and both VAEs for text, first-frame, and first/last-frame generation. Choosing H3 Reference mode installs the separate Ref2VA model and VideoHelperSuite on demand. Standard H3 use does not download Ref2VA. Both groups require ComfyUI 0.30.0 or newer.
 
+## Trying Standalone on Windows
+
+The ComfyUI edition stays available here. The optional [Windows member beta](../README.md#quick-setup) includes a built-in local engine. It still needs compatible hardware and separate model downloads. Windows may show an unknown publisher warning because the beta is unsigned. Check the installer’s SHA-256 against the Patreon post before running it.
+
+1. In **Library**, select the images you want to keep working on and choose **Save**. Extract the ZIP if you selected several. Copy any prompts you want from the image details.
+2. Once both queues are idle, close Mix Studio and back up your existing `data/` folder. Install Standalone separately and give it its own library. The two editions don’t sync galleries, profiles, or settings.
+3. Choose **Install built-in engine**. In **Models & storage**, select your existing model folders to reuse compatible files. Check the requirements for your chosen model.
+4. Choose **Open Studio**, switch to **Edit**, and drop in a saved image. Keep the original library intact so you can return to the ComfyUI edition anytime.
+
 ## Installing and repairing dependencies
 
 In **Advanced Settings → General**, the **Desktop Dependencies** card scans each enabled model and node family. The owner profile can install only the missing groups. Node packs are cloned into the configured `custom_nodes` directory, and their requirements are installed with that ComfyUI instance's Python environment without a blanket pip upgrade.

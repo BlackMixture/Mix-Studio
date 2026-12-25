@@ -186,6 +186,17 @@ test('release notes include an owner-only install action and no bundled publishe
   assert.ok(fs.statSync(ltx25Showcase).size > 1024, 'the LTX 2.5 showcase video should not be empty');
 });
 
+test('holiday highlights lead with an interactive local demo and keep the member link optional', () => {
+  const highlights = app.slice(app.indexOf("'1.3.1': ["), app.indexOf("'1.3.0': MIX_STUDIO_130_SHOWCASE"));
+  assert.match(highlights, /theme: 'compare'[\s\S]*unsigned beta[\s\S]*theme: 'standalone'/);
+  assert.match(html, /<a id="updateNoticeStandalone" href="https:\/\/www\.patreon\.com\/[^"]+" target="_blank" rel="noopener noreferrer" hidden>/);
+  assert.match(app, /standalone\.hidden = slide\.theme !== 'standalone'/);
+  for (const artwork of ['edit-wireframe.jpg', 'outpaint-wide.jpg']) {
+    assert.ok(fs.existsSync(path.join(root, 'public', 'guides', artwork)));
+    assert.ok(css.includes('/guides/' + artwork));
+  }
+});
+
 test('release status never labels an older public release as installed or current', () => {
   assert.match(app, /const installedTag = installedVersion \? `v\$\{installedVersion\.replace\(\/\^v\/i, ''\)\}` : ''/);
   assert.match(app, /const latestMatchesInstalled = officialReleaseMatchesInstalled\(latest\)/);

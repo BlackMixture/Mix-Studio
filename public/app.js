@@ -1980,6 +1980,20 @@ const MIX_STUDIO_130_SHOWCASE = [
   ...MIX_STUDIO_124_SHOWCASE,
 ];
 const OFFICIAL_RELEASE_SHOWCASES = {
+  '1.3.1': [
+    {
+      eyebrow: 'Holiday update · Try it here',
+      title: 'Compare at the same zoom',
+      message: 'In the Library, open an edit or upscale and choose Compare. Tap either version to see it on its own. Split brings the divider back where you left it.',
+      theme: 'compare',
+    },
+    {
+      eyebrow: 'Optional Windows beta',
+      title: 'Mix Studio Standalone',
+      message: 'Prefer a built-in engine? The Windows app runs locally without a separate ComfyUI setup. The unsigned beta is available to paid Patreon members.',
+      theme: 'standalone',
+    },
+  ],
   '1.3.0': MIX_STUDIO_130_SHOWCASE,
   '1.2.4': MIX_STUDIO_124_SHOWCASE,
   '1.2.3': [
@@ -2102,6 +2116,19 @@ function officialReleaseShowcaseSlides(release) {
 }
 
 function updateShowcaseFallbackMarkup(theme) {
+  if (theme === 'compare') {
+    return `<div class="update-compare-example" data-view="split">
+      <div class="update-compare-art" role="img" aria-label="A figure beneath a wave before and after a line art edit"></div>
+      <div class="compare-views" role="group" aria-label="Try the comparison">
+        <button type="button" data-view="original" aria-pressed="false">Original</button>
+        <button type="button" data-view="split" aria-pressed="true">Split</button>
+        <button type="button" data-view="result" aria-pressed="false">Edited</button>
+      </div>
+    </div>`;
+  }
+  if (theme === 'standalone') {
+    return '<div class="update-showcase-fallback update-standalone-art" aria-hidden="true"><img src="/mix-studio-logo.svg" alt=""><img src="/mix-studio-wordmark-white-on-black.svg" alt=""></div>';
+  }
   if (theme === 'packs') {
     return '<div class="update-showcase-fallback update-showcase-fallback-packs" aria-hidden="true"><span class="update-pack-card update-pack-card-a"><i></i><b>LIGHT</b></span><span class="update-pack-card update-pack-card-b"><i></i><b>COLOR</b></span><span class="update-pack-card update-pack-card-c"><i></i><b>STYLE</b></span><strong>MIX PACKS</strong></div>';
   }
@@ -2151,6 +2178,7 @@ function scheduleUpdateShowcaseAutoCycle() {
   const slides = officialReleaseShowcaseSlides(latestOfficialRelease());
   if (!notice || notice.hidden || slides.length < 2 || updateShowcaseAutoPaused
     || updateShowcaseHoverPaused || document.hidden || updateShowcaseReducedMotion()) return;
+  if (notice.querySelector('.compare-views button:focus, a:focus')) return;
   updateShowcaseTimer = setTimeout(() => {
     updateShowcaseTimer = null;
     renderUpdateShowcaseSlide(updateShowcaseSlide + 1);
@@ -2167,11 +2195,17 @@ function updateShowcaseSwipeDirection(startX, startY, endX, endY, width, elapsed
 
 function renderUpdateShowcaseSlide(index = 0) {
   clearUpdateShowcaseTimer();
+  hideIconTooltip();
   const release = latestOfficialRelease();
   const slides = officialReleaseShowcaseSlides(release);
   updateShowcaseSlide = ((Number(index) || 0) + slides.length) % slides.length;
   const slide = slides[updateShowcaseSlide];
   const media = $('#updateNoticeMedia');
+  const standalone = $('#updateNoticeStandalone');
+  if (media.contains(document.activeElement) || document.activeElement === standalone) {
+    $('.update-showcase').focus({ preventScroll: true });
+  }
+  standalone.hidden = slide.theme !== 'standalone';
   disposeUpdateShowcaseVideo();
   media.className = `update-showcase-media theme-${slide.theme || 'release'}`;
   media.innerHTML = updateShowcaseFallbackMarkup(slide.theme);
@@ -2208,6 +2242,7 @@ function renderUpdateShowcaseSlide(index = 0) {
   $('#updateNoticeTitle').textContent = slide.title;
   $('#updateNoticeMessage').textContent = slide.message;
   const dots = $('#updateNoticeDots');
+  const refocusDot = dots.contains(document.activeElement);
   dots.replaceChildren();
   dots.hidden = slides.length < 2;
   slides.forEach((entry, dotIndex) => {
@@ -2219,6 +2254,7 @@ function renderUpdateShowcaseSlide(index = 0) {
     dot.addEventListener('click', () => renderUpdateShowcaseSlide(dotIndex));
     dots.appendChild(dot);
   });
+  if (refocusDot) dots.children[updateShowcaseSlide]?.focus({ preventScroll: true });
   const multiple = slides.length > 1;
   $('#updateNoticePrev').hidden = !multiple;
   $('#updateNoticeNext').hidden = !multiple;
@@ -2360,6 +2396,9 @@ function markLatestReleaseSeen() {
 function showOfficialReleaseNotice(release, options = {}) {
   const eligible = state.officialReleaseUpdateAvailable || officialReleaseMatchesInstalled(release);
   if (!release || (!eligible && !options.force) || (!options.force && officialReleaseNoticeSeen(release))) return;
+  // The Updates inbox is still available during setup and inspection.
+  if (!options.force && (firstImageTutorialBlocksContextualGuides()
+    || !$('#guidedTour').hidden || $('#compare').classList.contains('show'))) return;
   updateShowcaseReturnFocus = document.activeElement;
   updateShowcaseAutoPaused = false;
   updateShowcaseHoverPaused = false;
@@ -2452,6 +2491,7 @@ $('#updateNoticeAutoplay').addEventListener('click', () => {
   scheduleUpdateShowcaseAutoCycle();
 });
 $('#updateNoticeMedia').addEventListener('pointerdown', (event) => {
+  if (event.target.closest('.compare-views')) return;
   if (event.button !== undefined && event.button !== 0) return;
   updateShowcaseGesture = {
     pointerId: event.pointerId,
@@ -2484,6 +2524,20 @@ const finishUpdateShowcaseGesture = (event) => {
 };
 $('#updateNoticeMedia').addEventListener('pointerup', finishUpdateShowcaseGesture);
 $('#updateNoticeMedia').addEventListener('pointercancel', () => { updateShowcaseGesture = null; });
+$('#updateNoticeMedia').addEventListener('click', (event) => {
+  const button = event.target.closest('.compare-views button');
+  if (!button) return;
+  selectComparisonImage(button.closest('.update-compare-example'), button.dataset.view);
+  updateShowcaseAutoPaused = true;
+  clearUpdateShowcaseTimer();
+  renderUpdateShowcaseAutoplayControl(officialReleaseShowcaseSlides(latestOfficialRelease()).length);
+});
+$('.update-showcase').addEventListener('focusin', (event) => {
+  if (event.target.matches('.compare-views button, a')) clearUpdateShowcaseTimer();
+});
+$('.update-showcase').addEventListener('focusout', (event) => {
+  if (event.target.matches('.compare-views button, a')) queueMicrotask(scheduleUpdateShowcaseAutoCycle);
+});
 $('.update-showcase').addEventListener('mouseenter', () => {
   if (!window.matchMedia('(hover: hover) and (pointer: fine)').matches) return;
   updateShowcaseHoverPaused = true;
@@ -2495,8 +2549,16 @@ $('.update-showcase').addEventListener('mouseleave', () => {
   scheduleUpdateShowcaseAutoCycle();
 });
 $('#updateNotice').addEventListener('keydown', (event) => {
-  if (event.key === 'Escape') markLatestReleaseSeen();
-  else if (event.key === 'ArrowLeft') {
+  if (event.key === 'Tab') {
+    const start = $('#updateNoticeClose'), end = $('#updateNoticeDismiss');
+    if (event.target.matches('.update-showcase') || event.target === (event.shiftKey ? start : end)) {
+      event.preventDefault();
+      (event.shiftKey ? end : start).focus({ preventScroll: true });
+    }
+  } else if (event.key === 'Escape') {
+    event.preventDefault();
+    markLatestReleaseSeen();
+  } else if (event.key === 'ArrowLeft') {
     event.preventDefault();
     renderUpdateShowcaseSlide(updateShowcaseSlide - 1);
   } else if (event.key === 'ArrowRight') {
@@ -31566,6 +31628,7 @@ async function copyTextToClipboard(text) {
 /* ------------------------------------------------------------------ */
 
 const compareState = {
+  view: 'split',
   split: 50,
   zoom: 1,
   x: 0,
@@ -31637,22 +31700,45 @@ function renderCompareTransform() {
 
 function setCompare(pct) {
   compareState.split = Math.max(0, Math.min(100, pct));
-  $('#cmpBMask').style.clipPath = `inset(0 0 0 ${compareState.split}%)`;
+  $('#cmpBMask').style.setProperty('--split', compareState.split + '%');
   $('#cmpDivider').style.left = compareState.split + '%';
   $('#cmpRevealValue').textContent = `${Math.round(compareState.split)}% reveal`;
 }
 
+// A single image can be panned directly. Keep the split position and drag
+// mode intact so switching back shows the same comparison at the same crop.
+function compareGesture() {
+  return compareState.view === 'split' ? compareState.mode : 'pan';
+}
+
+function selectComparisonImage(container, view) {
+  container.dataset.view = view;
+  for (const button of container.querySelectorAll('.compare-views button')) {
+    button.setAttribute('aria-pressed', String(button.dataset.view === view));
+  }
+}
+
+function setCompareView(view) {
+  compareState.view = view;
+  selectComparisonImage($('#cmpStage'), view);
+  $('#cmpRevealValue').hidden = view !== 'split';
+  setCompareMode(compareState.mode);
+}
+
 function setCompareMode(mode) {
   compareState.mode = mode === 'pan' ? 'pan' : 'reveal';
-  const reveal = compareState.mode === 'reveal';
+  const reveal = compareGesture() === 'reveal';
   $('#cmpRevealMode').classList.toggle('active', reveal);
   $('#cmpMoveMode').classList.toggle('active', !reveal);
   $('#cmpRevealMode').setAttribute('aria-pressed', String(reveal));
   $('#cmpMoveMode').setAttribute('aria-pressed', String(!reveal));
   $('#cmpStage').classList.toggle('mode-pan', !reveal);
-  $('#cmpHint').textContent = reveal
-    ? 'Drag the divider · pinch or scroll to zoom'
-    : (compareState.zoom > 1 ? 'Drag to inspect · pinch or scroll to zoom' : 'Zoom in, then drag to inspect details');
+  const a = $('#cmpA'), b = $('#cmpB');
+  const approximate = compareState.view === 'split' && a.naturalWidth && b.naturalWidth
+    && !ZoomMatch.sameAspect(a.naturalWidth, a.naturalHeight, b.naturalWidth, b.naturalHeight);
+  $('#cmpHint').textContent = approximate ? 'Different shapes · approximate overlay'
+    : reveal ? 'Drag the divider · pinch or scroll to zoom'
+      : (compareState.zoom > 1 ? 'Drag to inspect · pinch or scroll to zoom' : 'Zoom in, then drag to inspect details');
 }
 
 function setCompareZoom(value, clientX, clientY) {
@@ -31684,7 +31770,7 @@ function actualSizeCompare() {
   const fit = compareFitSize();
   const pixelZoom = fit.width ? fit.naturalWidth / fit.width : 1;
   setCompareZoom(Math.max(1, Math.min(6, pixelZoom)));
-  if (compareState.zoom > 1) setCompareMode('pan');
+  if (compareState.zoom > 1 && compareState.view === 'split') setCompareMode('pan');
 }
 
 function updateCompareDimensions() {
@@ -31696,10 +31782,6 @@ function updateCompareDimensions() {
   applyComparePendingFocus();
   renderCompareTransform();
   setCompareMode(compareState.mode);
-  if (original.naturalWidth && upscaled.naturalWidth
-    && !ZoomMatch.sameAspect(original.naturalWidth, original.naturalHeight, upscaled.naturalWidth, upscaled.naturalHeight)) {
-    $('#cmpHint').textContent = 'These images have different shapes, so the overlay is approximate';
-  }
 }
 
 function openCompare(it, focus = null) {
@@ -31715,17 +31797,19 @@ function openCompare(it, focus = null) {
   $('#cmpA').src = '/images/' + (edit ? it.sourceFile : it.file);
   $('#cmpB').src = '/images/' + (edit ? it.file : it.upscaled);
   $('#cmpB').alt = resultLabel.toLowerCase();
-  $('#compare .compare-tag.b').textContent = resultLabel;
+  $('#cmpResult').textContent = resultLabel;
+  $('#cmpResult').title = `Show ${resultLabel.toLowerCase()} image (B)`;
   $('#cmpDimensions').textContent = `Original ↔ ${resultLabel}`;
-  $('#cmpStage').setAttribute('aria-label', `Original and ${resultLabel.toLowerCase()} image comparison. Drag in Reveal mode. Pan in Move mode. Pinch or scroll to zoom.`);
+  $('#cmpStage').setAttribute('aria-label', `A for original, B for ${resultLabel.toLowerCase()}, S for split. Arrow keys adjust the divider or pan. Plus and minus zoom.`);
   $('#compare').classList.add('show');
   setCompare(50);
-  setCompareMode('reveal');
+  compareState.mode = 'reveal';
+  setCompareView('split');
   renderCompareTransform();
   // Reopening the same pair fires no load event, so apply the focus now.
   if ($('#cmpA').complete && $('#cmpB').complete) updateCompareDimensions();
   try { history.pushState({ cmp: 1 }, ''); } catch { /* noop */ }
-  $('#cmpClose').focus({ preventScroll: true });
+  focusIconControlSilently($('#cmpClose'));
 }
 
 // Return keyboard focus to the control that opened Compare, or to the
@@ -31753,7 +31837,7 @@ function restoreCompareFocus() {
 
   function beginSingle(point) {
     gesture = {
-      kind: compareState.mode,
+      kind: compareGesture(),
       startX: point.x,
       startY: point.y,
       panX: compareState.x,
@@ -31777,14 +31861,15 @@ function restoreCompareFocus() {
   }
 
   stage.addEventListener('pointerdown', (event) => {
-    if (event.button !== undefined && event.button !== 0) return;
+    if (event.target.closest('.compare-views') || (event.button !== undefined && event.button !== 0)) return;
     event.preventDefault();
+    stage.focus({ preventScroll: true });
     stage.setPointerCapture(event.pointerId);
     pointers.set(event.pointerId, { x: event.clientX, y: event.clientY, downX: event.clientX, downY: event.clientY, at: performance.now(), type: event.pointerType });
     stage.classList.add('interacting');
     if (pointers.size === 1) {
       beginSingle([...pointers.values()][0]);
-      if (compareState.mode === 'reveal') {
+      if (gesture.kind === 'reveal') {
         const rect = stage.getBoundingClientRect();
         setCompare(((event.clientX - rect.left) / rect.width) * 100);
       }
@@ -31826,8 +31911,9 @@ function restoreCompareFocus() {
 
   function endPointer(event) {
     const point = pointers.get(event.pointerId);
+    if (!point) return;
     pointers.delete(event.pointerId);
-    if (point && point.type === 'touch' && performance.now() - point.at < 280
+    if (event.type === 'pointerup' && point.type === 'touch' && performance.now() - point.at < 280
       && Math.hypot(event.clientX - point.downX, event.clientY - point.downY) < 10) {
       const now = performance.now();
       if (lastTouchTap && now - lastTouchTap.at < 330 && Math.hypot(event.clientX - lastTouchTap.x, event.clientY - lastTouchTap.y) < 28) {
@@ -31844,26 +31930,29 @@ function restoreCompareFocus() {
   }
   stage.addEventListener('pointerup', endPointer);
   stage.addEventListener('pointercancel', endPointer);
+  stage.addEventListener('lostpointercapture', endPointer);
 
   stage.addEventListener('wheel', (event) => {
     event.preventDefault();
     setCompareZoom(compareState.zoom * (event.deltaY < 0 ? 1.16 : 0.86), event.clientX, event.clientY);
   }, { passive: false });
   stage.addEventListener('dblclick', (event) => {
+    if (event.target.closest('.compare-views')) return;
     event.preventDefault();
     if (performance.now() < ignoreDoubleClickUntil) return;
     setCompareZoom(compareState.zoom > 1.15 ? 1 : 2, event.clientX, event.clientY);
   });
   stage.addEventListener('keydown', (event) => {
+    if (event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey) return;
     const key = event.key;
     if (['+', '=', '-', '_', '0', '1', 'f', 'F', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(key)) event.preventDefault();
     if (key === '+' || key === '=') setCompareZoom(compareState.zoom * 1.25);
     else if (key === '-' || key === '_') setCompareZoom(compareState.zoom / 1.25);
     else if (key === '0' || key === 'f' || key === 'F') fitCompare();
     else if (key === '1') actualSizeCompare();
-    else if (compareState.mode === 'reveal' && key === 'ArrowLeft') setCompare(compareState.split - 2);
-    else if (compareState.mode === 'reveal' && key === 'ArrowRight') setCompare(compareState.split + 2);
-    else if (compareState.mode === 'pan' && key.startsWith('Arrow')) {
+    else if (compareGesture() === 'reveal' && key === 'ArrowLeft') setCompare(compareState.split - 2);
+    else if (compareGesture() === 'reveal' && key === 'ArrowRight') setCompare(compareState.split + 2);
+    else if (compareGesture() === 'pan' && key.startsWith('Arrow')) {
       if (key === 'ArrowLeft') compareState.x -= 28;
       if (key === 'ArrowRight') compareState.x += 28;
       if (key === 'ArrowUp') compareState.y -= 28;
@@ -31875,7 +31964,28 @@ function restoreCompareFocus() {
 
 $('#cmpA').addEventListener('load', updateCompareDimensions);
 $('#cmpB').addEventListener('load', updateCompareDimensions);
-$('#cmpRevealMode').addEventListener('click', () => setCompareMode('reveal'));
+for (const button of $$('#cmpStage .compare-views button')) {
+  button.addEventListener('click', () => setCompareView(button.dataset.view));
+}
+$('#compare').addEventListener('keydown', (event) => {
+  if (event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey) return;
+  if (event.key === 'Tab') {
+    const first = $('#cmpClose'), last = $('#cmpFit');
+    if (event.target === (event.shiftKey ? first : last)) {
+      event.preventDefault();
+      (event.shiftKey ? last : first).focus({ preventScroll: true });
+    }
+    return;
+  }
+  const key = event.key.toLowerCase();
+  if (!['a', 's', 'b'].includes(key)) return;
+  event.preventDefault();
+  setCompareView({ a: 'original', s: 'split', b: 'result' }[key]);
+});
+$('#cmpRevealMode').addEventListener('click', () => {
+  compareState.mode = 'reveal';
+  setCompareView('split');
+});
 $('#cmpMoveMode').addEventListener('click', () => setCompareMode('pan'));
 $('#cmpZoomOut').addEventListener('click', () => setCompareZoom(compareState.zoom / 1.35));
 $('#cmpZoomIn').addEventListener('click', () => setCompareZoom(compareState.zoom * 1.35));
@@ -34993,6 +35103,7 @@ function schedulePrimaryOrSidePanelGuide(primaryId, delay) {
 }
 
 function showContextualGuide(id, { repeat = false, ignoreEnabled = false, intentKey = '' } = {}) {
+  if ($('#compare').classList.contains('show') || !$('#updateNotice').hidden) return false;
   const guide = CONTEXTUAL_GUIDES[id];
   const root = $('#guidedTour');
   const target = contextualGuideTarget(guide);
