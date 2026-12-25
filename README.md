@@ -24,8 +24,14 @@ Krea 2 editing includes Identity Edit v1.2 and the multi-reference **Krea 2 Remi
 
 - **Create from anywhere:** use the same touch-friendly workspace on the generation computer, a phone on the same Wi-Fi, or privately through Tailscale.
 - **Keep the power of ComfyUI:** reuse your installation, models, custom nodes, queue, and recovery outputs.
-- **Stay local and in control:** prompts, inputs, generated media, profiles, and galleries remain on your computer.
+- **Choose where prompts go.** Your gallery stays local. Remote prompt providers can receive prompts and images.
 - **Skip the node graph rebuilds:** work through focused controls while Mix Studio assembles the graph for each job.
+
+## What’s new since September
+
+[Mix Studio 1.3.1](https://github.com/BlackMixture/Mix-Studio/releases/tag/v1.3.1) adds [OpenAI-compatible prompt servers](docs/installation-and-operations.md#choose-a-prompt-model), a destination check for image references and [memory troubleshooting](docs/installation-and-operations.md#system-memory-ram-and-windows-crashes). Compare keeps your zoom and divider position. Mobile Highlights shows the full frame.
+
+[Watch the 30-second demo](https://github.com/BlackMixture/Mix-Studio/releases/download/v1.3.1/Mix-Studio-Community-Christmas.mp4) · [Changes since v1.3.0](CHANGELOG.md#131---2026-12-25)
 
 ## Quick setup
 
