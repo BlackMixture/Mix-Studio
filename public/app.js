@@ -1888,6 +1888,8 @@ async function checkAuth() {
   try {
     const me = await api('/api/me');
     state.profile = me.profile;
+    // Generation setup runs before the owner opens Preferences.
+    $('#setExternalLlmProvider').value = me.externalLlmProvider || 'local';
     if (localStorage.getItem('ks-profile-id') !== me.profile.id) {
       // Cookie changed (another tab / new sign-in): reload under the right key
       saveForm();
@@ -8850,11 +8852,22 @@ function clearCreateDepthPreview() {
 async function createPromptFromImageName(image) {
   const asset = image && typeof image === 'object' ? image : null;
   const imageName = asset ? asset.name : String(image || '');
+  const destination = await api('/api/imageprompt', { cache: 'no-store' });
+  if (destination.provider !== 'local') {
+    if (!destination.model) throw new Error('Choose a vision model in Preferences → Prompting first.');
+    const endpoint = destination.baseUrl ? ` at ${destination.baseUrl}` : '';
+    if (!await askConfirm({
+      title: `Send this image to ${destination.label}?`,
+      message: `Mix Studio will send the selected image to ${destination.model}${endpoint} to write a prompt. The server may keep the image or charge for this request.`,
+      confirmLabel: 'Send image',
+    })) return false;
+  }
+  if (asset && asset !== state.createRef) return false;
   checkpointDesktopInputSetup();
   const res = await api('/api/imageprompt', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ imageName }),
+    body: JSON.stringify({ imageName, destination }),
   });
   state.prompts.create = res.prompt || '';
   const nextPromptSource = asset ? imageAssetSnapshot(asset) : null;
@@ -8873,6 +8886,7 @@ async function createPromptFromImageName(image) {
   appendDesktopInputSetup();
   $('#promptComposer').focus();
   toast('Prompt created · use Revise to change it');
+  return true;
 }
 
 function h3PromptGuideActive() {
@@ -9608,7 +9622,8 @@ $('#createImageToPrompt').addEventListener('click', async () => {
   button.setAttribute('aria-busy', 'true');
   if (label) label.textContent = 'Creating prompt…';
   try {
-    await createPromptFromImageName(state.createRef);
+    const created = await createPromptFromImageName(state.createRef);
+    if (!created) return;
     state.createGuideActive = false;
     state.createMatchSource = false;
     state.createMatchNative = false;
@@ -32232,11 +32247,12 @@ function renderPromptingSummaries() {
   const external = $('#externalPromptAiSummary');
   if (external) {
     const provider = $('#setExternalLlmProvider')?.value || 'local';
-    const localMode = ['local', 'ollama', 'lmstudio'].includes(provider);
+    const localMode = ['local', 'ollama', 'lmstudio', 'openai-compatible'].includes(provider);
     const providerLabel = {
       local: 'ComfyUI',
       ollama: 'Ollama',
       lmstudio: 'LM Studio',
+      'openai-compatible': 'OpenAI-compatible',
       openai: 'OpenAI',
       gemini: 'Gemini',
     }[provider] || provider;
@@ -32401,11 +32417,11 @@ async function refreshLocalPromptAiModels(force = false) {
 
 function renderExternalLlmPreferences() {
   const provider = $('#setExternalLlmProvider').value || 'openai';
-  const mode = ['local', 'ollama', 'lmstudio'].includes(provider) ? 'local' : 'external';
+  const mode = ['local', 'ollama', 'lmstudio', 'openai-compatible'].includes(provider) ? 'local' : 'external';
   const modeSwitch = $('#promptAiModeSwitch');
   modeSwitch.setAttribute('aria-checked', String(mode === 'external'));
   $('#promptAiModeDescription').textContent = mode === 'local'
-    ? 'Local keeps prompt assistance on your generation machine.'
+    ? 'Use ComfyUI or connect your own prompt server.'
     : 'External sends prompt assistance to the provider you connect.';
   $$('[data-prompt-ai-mode-label]').forEach((label) => {
     label.classList.toggle('active', label.dataset.promptAiModeLabel === mode);
@@ -32422,6 +32438,9 @@ function renderExternalLlmPreferences() {
   geminiKey.placeholder = externalLlmKeyConfigured.gemini ? 'Saved · paste a new key to replace it' : 'Paste an API key';
   $('#clearExternalLlmOpenAiApiKey').hidden = !externalLlmKeyStored.openai || !state.profileIsOwner;
   $('#clearExternalLlmGeminiApiKey').hidden = !externalLlmKeyStored.gemini || !state.profileIsOwner;
+  $('#setExternalLlmOpenAiCompatibleApiKey').placeholder = externalLlmKeyStored['openai-compatible']
+    ? 'Saved' : 'Enter token';
+  $('#clearExternalLlmOpenAiCompatibleApiKey').hidden = !externalLlmKeyStored['openai-compatible'] || !state.profileIsOwner;
   const openAiAccess = $('#promptAiOpenAiAccess');
   const openAiActive = provider === 'openai';
   $('#promptAiOpenAiAccessTitle').textContent = openAiActive ? 'OpenAI access' : 'Voice transcription';
@@ -32437,18 +32456,19 @@ function renderExternalLlmPreferences() {
     'setExternalLlmOpenAiApiKey', 'setExternalLlmOpenAiModel',
     'setExternalLlmGeminiApiKey', 'setExternalLlmGeminiModel', 'setExternalLlmOllamaUrl',
     'setExternalLlmOllamaModel', 'setExternalLlmLmStudioUrl', 'setExternalLlmLmStudioModel',
+    'setExternalLlmOpenAiCompatibleUrl', 'setExternalLlmOpenAiCompatibleModel', 'setExternalLlmOpenAiCompatibleApiKey',
     'testExternalLlm',
   ].forEach((id) => { $('#' + id).disabled = readonly; });
   renderPromptingSummaries();
 }
 
 function applyExternalLlmSettings(settings = {}) {
-  const provider = ['local', 'openai', 'gemini', 'ollama', 'lmstudio'].includes(settings.externalLlmProvider)
+  const provider = ['local', 'openai', 'gemini', 'ollama', 'lmstudio', 'openai-compatible'].includes(settings.externalLlmProvider)
     ? settings.externalLlmProvider : 'local';
   $('#setExternalLlmProvider').value = provider;
-  $('#setExternalLlmLocalProvider').value = ['local', 'ollama', 'lmstudio'].includes(settings.externalLlmLocalProvider)
+  $('#setExternalLlmLocalProvider').value = ['local', 'ollama', 'lmstudio', 'openai-compatible'].includes(settings.externalLlmLocalProvider)
     ? settings.externalLlmLocalProvider
-    : (['local', 'ollama', 'lmstudio'].includes(provider) ? provider : 'local');
+    : (['local', 'ollama', 'lmstudio', 'openai-compatible'].includes(provider) ? provider : 'local');
   $('#setExternalLlmExternalProvider').value = ['openai', 'gemini'].includes(settings.externalLlmExternalProvider)
     ? settings.externalLlmExternalProvider
     : (['openai', 'gemini'].includes(provider) ? provider : 'openai');
@@ -32460,6 +32480,9 @@ function applyExternalLlmSettings(settings = {}) {
   $('#setExternalLlmOllamaModel').value = settings.externalLlmOllamaModel || 'gemma3';
   $('#setExternalLlmLmStudioUrl').value = settings.externalLlmLmStudioUrl || 'http://127.0.0.1:1234/v1';
   $('#setExternalLlmLmStudioModel').value = settings.externalLlmLmStudioModel || '';
+  $('#setExternalLlmOpenAiCompatibleUrl').value = settings.externalLlmOpenAiCompatibleUrl ?? 'http://127.0.0.1:8000/v1';
+  $('#setExternalLlmOpenAiCompatibleModel').value = settings.externalLlmOpenAiCompatibleModel || '';
+  $('#setExternalLlmOpenAiCompatibleApiKey').value = '';
   externalLlmKeyConfigured = {
     openai: settings.externalLlmOpenAiApiKeyConfigured === true,
     gemini: settings.externalLlmGeminiApiKeyConfigured === true,
@@ -32467,6 +32490,7 @@ function applyExternalLlmSettings(settings = {}) {
   externalLlmKeyStored = {
     openai: settings.externalLlmOpenAiApiKeyStored === true,
     gemini: settings.externalLlmGeminiApiKeyStored === true,
+    'openai-compatible': settings.externalLlmOpenAiCompatibleApiKeyStored === true,
   };
   renderExternalLlmPreferences();
 }
@@ -32478,6 +32502,7 @@ const SETTINGS_SERVER_CONTROL_IDS = new Set([
   'setExternalLlmOpenAiApiKey', 'setExternalLlmOpenAiModel',
   'setExternalLlmGeminiApiKey', 'setExternalLlmGeminiModel', 'setExternalLlmOllamaUrl', 'setExternalLlmOllamaModel',
   'setExternalLlmLmStudioUrl', 'setExternalLlmLmStudioModel',
+  'setExternalLlmOpenAiCompatibleUrl', 'setExternalLlmOpenAiCompatibleModel', 'setExternalLlmOpenAiCompatibleApiKey',
   'setQwen21ModelVariant',
   'setUnet', 'setKrea2RawUnet', 'setKrea2TurboLora', 'setKrea2DepthLora',
   'setKrea2OutpaintLora', 'setDepthAnythingV3Model', 'setClip', 'setVae',
@@ -32600,6 +32625,11 @@ function settingsPayload() {
     externalLlmOllamaModel: $('#setExternalLlmOllamaModel').value,
     externalLlmLmStudioUrl: $('#setExternalLlmLmStudioUrl').value,
     externalLlmLmStudioModel: $('#setExternalLlmLmStudioModel').value,
+    ...(state.profileIsOwner ? {
+      externalLlmOpenAiCompatibleUrl: $('#setExternalLlmOpenAiCompatibleUrl').value,
+      externalLlmOpenAiCompatibleModel: $('#setExternalLlmOpenAiCompatibleModel').value,
+      externalLlmOpenAiCompatibleApiKey: $('#setExternalLlmOpenAiCompatibleApiKey').value,
+    } : {}),
     localPromptAiClip: $('#setLocalPromptAiClip').value,
     localPromptAiClipType: $('#setLocalPromptAiClipType').value,
     smartPlannerModelOverride: $('#smartPlannerModelOverride').getAttribute('aria-checked') === 'true',
@@ -32761,8 +32791,11 @@ function flushSettingsAutosave() {
       });
     }
     if (savedSettings) {
-      applyLocalPromptAiSettings(savedSettings);
-      applyExternalLlmSettings(savedSettings);
+      // Do not replace a partially typed address or token with an older response.
+      if (!settingsAutosavePending.server && revision === settingsSaveRevision) {
+        applyLocalPromptAiSettings(savedSettings);
+        applyExternalLlmSettings(savedSettings);
+      }
       settingsAppRestartRequired = savedSettings.appRestartRequired === true;
       renderSettingsRestartAction();
       loadMeta(true).then(renderHealth).catch(() => { /* health remains available for manual retry */ });
@@ -36488,14 +36521,27 @@ $('#smartPlannerModelOverride').addEventListener('click', () => {
 $('#setSmartPlannerClip').addEventListener('change', () => syncSmartPlannerModelControls());
 $('#refreshLocalPromptAiModels').addEventListener('click', () => refreshLocalPromptAiModels(true));
 
+$('#setExternalLlmOpenAiCompatibleUrl').addEventListener('input', () => {
+  // A pasted key waiting for autosave belongs to the previous address.
+  $('#setExternalLlmOpenAiCompatibleApiKey').value = '';
+  externalLlmKeyStored['openai-compatible'] = false;
+  renderExternalLlmPreferences();
+});
+
 async function clearExternalLlmApiKey(provider) {
   if (!state.profileIsOwner) return;
-  const label = provider === 'gemini' ? 'Gemini' : 'OpenAI';
+  const label = { openai: 'OpenAI', gemini: 'Gemini', 'openai-compatible': 'Server' }[provider];
+  const key = {
+    openai: 'clearExternalLlmOpenAiApiKey',
+    gemini: 'clearExternalLlmGeminiApiKey',
+    'openai-compatible': 'clearExternalLlmOpenAiCompatibleApiKey',
+  }[provider];
+  if (!key) return;
   try {
     await flushSettingsAutosave();
     const result = await api('/api/settings', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ [provider === 'gemini' ? 'clearExternalLlmGeminiApiKey' : 'clearExternalLlmOpenAiApiKey']: true }),
+      body: JSON.stringify({ [key]: true }),
     });
     applyExternalLlmSettings(result);
     setSettingsSaveStatus(`${label} key cleared`, 'saved');
@@ -36507,6 +36553,7 @@ async function clearExternalLlmApiKey(provider) {
 
 $('#clearExternalLlmOpenAiApiKey').addEventListener('click', () => clearExternalLlmApiKey('openai'));
 $('#clearExternalLlmGeminiApiKey').addEventListener('click', () => clearExternalLlmApiKey('gemini'));
+$('#clearExternalLlmOpenAiCompatibleApiKey').addEventListener('click', () => clearExternalLlmApiKey('openai-compatible'));
 $('#testExternalLlm').addEventListener('click', async () => {
   if (!state.profileIsOwner) return;
   const button = $('#testExternalLlm');
@@ -36988,7 +37035,6 @@ function generationSetupComponents() {
     if (state.editEngine === 'krea2' && hasEditMask()
       && (state.kreaMaskKind === 'smart' || state.kreaMaskTool === 'smart')) components.add('smartmask');
     if (state.editUpscaleEnabled) components.add('upscale');
-    if (state.enhance && ($('#setExternalLlmProvider')?.value || 'local') === 'local') components.add('promptai');
     return [...components];
   }
   if (usingQwen21()) {

@@ -3028,6 +3028,7 @@
                     <option value="local">ComfyUI</option>
                     <option value="ollama">Ollama</option>
                     <option value="lmstudio">LM Studio</option>
+                    <option value="openai-compatible">OpenAI-compatible</option>
                   </select>
                 </div>
                 <div class="external-llm-provider local-prompt-ai-settings" id="localPromptAiSettings" data-external-llm-provider="local">
@@ -3093,6 +3094,24 @@
                   </div>
                   <p class="external-llm-field-note">Start the local server in LM Studio’s Developer tab. Vision references require a loaded vision-capable model.</p>
                 </div>
+                <div class="external-llm-provider" data-external-llm-provider="openai-compatible" hidden>
+                  <div class="field">
+                    <label for="setExternalLlmOpenAiCompatibleUrl">Server URL</label>
+                    <input id="setExternalLlmOpenAiCompatibleUrl" type="url" inputmode="url" autocomplete="off" spellcheck="false" placeholder="http://127.0.0.1:8000/v1" aria-describedby="compatibleServerHint" />
+                  </div>
+                  <div class="field">
+                    <label for="setExternalLlmOpenAiCompatibleModel">Model ID</label>
+                    <input id="setExternalLlmOpenAiCompatibleModel" type="text" autocomplete="off" spellcheck="false" placeholder="Copy the model ID from your server" />
+                  </div>
+                  <div class="field">
+                    <label for="setExternalLlmOpenAiCompatibleApiKey">Server token (optional)</label>
+                    <div class="external-llm-secret-row">
+                      <input id="setExternalLlmOpenAiCompatibleApiKey" type="password" autocomplete="new-password" spellcheck="false" aria-describedby="compatibleServerHint" placeholder="Enter token" />
+                      <button class="settings-cache-clear" id="clearExternalLlmOpenAiCompatibleApiKey" type="button" hidden>Clear</button>
+                    </div>
+                  </div>
+                  <p id="compatibleServerHint" class="external-llm-field-note">Use a Chat Completions server such as vLLM or llama.cpp. Changing the address clears its token. Use HTTPS outside this computer.</p>
+                </div>
               </div>
 
               <div class="prompt-ai-mode-panel" data-prompt-ai-mode-panel="external" hidden>
@@ -3139,7 +3158,7 @@
                 </div>
               </details>
               <p class="prompt-ai-routing-note"><i aria-hidden="true"></i><span><strong>Routing coverage</strong><small>Image prompts · Video prompts · Smart planner or its local override</small></span></p>
-              <p class="external-llm-privacy">When External is selected, prompts and relevant attached references are sent only to the chosen provider. ComfyUI, Ollama, and LM Studio remain local when their URLs point to the generation machine.</p>
+              <p class="external-llm-privacy">All profiles share this provider. Prompts and relevant images go to the selected server. Choose a server on your generation computer to keep them local.</p>
               <div class="external-llm-test-row">
                 <button class="settings-cache-clear" id="testExternalLlm" type="button">Test connection</button>
                 <span id="externalLlmStatus" role="status" aria-live="polite"></span>

@@ -80,3 +80,42 @@ test('H3 prompt revision is cancellable, observable, and treats guide structure 
   assert.match(serverJs, /stopComfyPrompt\(record\.jobId\)/);
   assert.match(serverJs, /error\.code = 'prompt_timeout'/);
 });
+
+test('image to prompt requests approval before sending an image outside ComfyUI', async () => {
+  const vm = require('node:vm');
+  const source = appJs.slice(appJs.indexOf('async function createPromptFromImageName('), appJs.indexOf('function h3PromptGuideActive('));
+  const asset = { name: 'reference.png' };
+  const destination = { provider: 'ollama', label: 'Ollama', model: 'test', baseUrl: 'http://127.0.0.1:11434' };
+  let consent = false;
+  let sent;
+  const generate = vm.runInNewContext(source + '\ncreatePromptFromImageName', {
+    state: { createRef: asset },
+    askConfirm: async (dialog) => {
+      assert.match(dialog.title, /Ollama/);
+      assert.ok(dialog.message.includes(destination.baseUrl));
+      return consent;
+    },
+    checkpointDesktopInputSetup() {},
+    api: async (path, options) => {
+      assert.equal(path, '/api/imageprompt');
+      if (options.method !== 'POST') return destination;
+      sent = JSON.parse(options.body);
+      throw new Error('fixture stops before updating UI');
+    },
+  });
+  assert.equal(await generate(asset), false);
+  assert.equal(sent, undefined);
+  consent = true;
+  await assert.rejects(generate(asset), /fixture stops/);
+  assert.deepEqual(sent, { imageName: asset.name, destination });
+});
+
+test('image to prompt rejects unconfirmed or changed destinations before reading the image', () => {
+  const route = serverJs.slice(serverJs.indexOf("route === '/api/imageprompt' && req.method === 'POST'"), serverJs.indexOf("route === '/api/prompt/revise/status'"));
+  assert.match(route, /!destination && !local/);
+  assert.match(route, /destination\.provider !== target\.provider[\s\S]*destination\.model !== target\.model[\s\S]*destination\.baseUrl !==/);
+  assert.ok(route.indexOf('return json(res, 409') < route.indexOf('fsp.readFile'));
+  assert.match(route, /galleryView\(db, isPrivateUnlocked\(req\)\)\.items\.find/);
+  assert.match(route, /local\s*\? await suggestImagePrompt[\s\S]*: await externalLlmRequest\(\{\s*\.\.\.target,/);
+  assert.match(route, /externalPromptImage\(imageName, req.profile.id\)/);
+});

@@ -6113,7 +6113,7 @@ body.gallery-selection-active .generate-dock > * { pointer-events: none; }
 .folder-chip svg { width: 14px; height: 14px; margin-left: auto; fill: none; stroke: currentColor; stroke-width: 1.8; }
 .app-dialog-panel,
 .lora-preset-save-panel { width: min(430px, calc(100vw - 28px)); }
-.app-dialog-copy { margin: -2px 0 16px; color: var(--muted); font-size: 13px; font-weight: 650; line-height: 1.5; }
+.app-dialog-copy { overflow-wrap: anywhere; margin: -2px 0 16px; color: var(--muted); font-size: 13px; font-weight: 650; line-height: 1.5; }
 .app-dialog-choices { display: grid; gap: 6px; max-height: 42vh; overflow-y: auto; margin: 2px 0 14px; }
 .app-dialog-choice { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 4px 10px; padding: 11px 12px; border: 1px solid var(--line); border-radius: 11px; background: rgba(255,255,255,.025); color: var(--muted); text-align: left; }
 .app-dialog-choice b { color: var(--ink-soft); font-size: 12.5px; }
@@ -12708,13 +12708,18 @@ body.sheet-open {
 .external-llm-privacy { margin: 12px 1px 0; color: var(--muted-2); font-size: 10.5px; font-weight: 650; line-height: 1.45; }
 .external-llm-test-row { margin-top: 11px; display: flex; align-items: center; gap: 10px; }
 .external-llm-test-row .settings-cache-clear { flex: 0 0 auto; margin-top: 0; }
-#externalLlmStatus { color: var(--muted); font-size: 10.5px; font-weight: 750; line-height: 1.35; }
+#externalLlmStatus { overflow-wrap: anywhere; color: var(--muted); font-size: 10.5px; font-weight: 750; line-height: 1.35; }
 #externalLlmStatus.ready { color: #b9f6ca; }
 #externalLlmStatus.bad { color: #ffaaa3; }
 .external-llm-settings[data-readonly="true"] .external-llm-privacy::after { content: ' Only the owner profile can change these shared preferences.'; color: #ffd18a; }
 @media (max-width: 480px) {
   .prompt-ai-location { align-items: stretch; flex-direction: column; gap: 10px; }
   .prompt-ai-mode-switch { width: 100%; justify-content: center; }
+}
+@media (max-width: 355px) {
+  #setExternalLlmLocalProvider { font-size: 12px; padding-inline: 8px; }
+  [data-external-llm-provider="openai-compatible"] { padding-inline: 7px; }
+  [data-external-llm-provider="openai-compatible"] input { font-size: 12px; padding-inline: 6px; }
 }
 .settings-choice { position: relative; }
 .settings-choice-trigger {

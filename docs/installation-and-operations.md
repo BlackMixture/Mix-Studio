@@ -77,6 +77,28 @@ Linux process control uses argument-based launches without a shell, verifies tha
 
 NVIDIA uses the complete curated workflow set when the connected ComfyUI exposes the required nodes and models, including MiniMax H3 on ComfyUI 0.30.0 or newer. AMD is an experimental compatibility path: connected ComfyUI device data, `rocm-smi`, Linux sysfs, or Windows display-controller data supplies the vendor and memory profile. Krea 2 stays on FP8 rather than the NVIDIA-oriented INT8 recommendation, and SeedVR2 falls back to SDPA when a saved CUDA-only attention mode is selected. MiniMax H3 remains unavailable because its curated route uses NVIDIA-specific NVFP4/AWQ and INT8 ConvRot kernels. Actual model and node compatibility still depends on the installed ROCm, PyTorch, and ComfyUI versions.
 
+## Choose a prompt model
+
+Sign in as the owner. Open **Preferences → Prompting → Prompt AI** and choose **Local** or **External**. The choice applies to every profile on this server. Image and video generation still run in ComfyUI.
+
+| Source | What to enter |
+| --- | --- |
+| Local → ComfyUI | Use the automatic Krea 2 encoder or select an installed vision model and its matching loader type. Only this source supports a separate Smart planner model. |
+| Local → Ollama | Start Ollama, load a vision-capable model and enter its exact tag. The default server is `http://127.0.0.1:11434`. |
+| Local → LM Studio | Start the server in the Developer tab and copy its model identifier. The default URL is `http://127.0.0.1:1234/v1`. |
+| Local → OpenAI-compatible | Start a Chat Completions server such as vLLM or llama.cpp, enter its base URL (for example, `http://127.0.0.1:8000/v1`) and copy the served model ID. If required, enter a dedicated server token without the `Bearer` prefix. |
+| External → OpenAI or Google Gemini | Enter a model identifier your account can use and the corresponding API key. Select a model with image support to work with references. |
+
+Wait for **Saved**, then choose **Test local AI** or **Test external AI**. This sends a short text request and can incur charges. To check vision separately, attach a non-sensitive image under **Create** and select **Image to prompt**. For providers other than ComfyUI, review the model and destination before selecting **Send image**. Canceling leaves the prompt unchanged. A failed request stays with that provider. Use a PNG, JPEG, WebP or GIF up to 20 MiB.
+
+The selected source also handles **Revise Prompt**, **Prompt Enhance**, motion prompts and Smart plans. These tools can send the prompt and relevant reference images to that source. Smart plans require structured JSON support. **Smart voice input uses OpenAI** even with a local planner. Type the brief to avoid sending audio.
+
+On a phone, `127.0.0.1` here still means the computer running Mix Studio. A custom server may be remote. Only use destinations you trust with your prompts and images.
+
+**OpenAI-compatible** sends requests to `/v1/chat/completions`. Use HTTPS outside loopback. Credentials, query strings, fragments and redirects are rejected. Changing the endpoint clears the saved token. Mix Studio never fills this field from the OpenAI key or environment. Smart with references needs a vision model that can return JSON. Voice still uses OpenAI. This integration adapts [@bmxmarine’s contribution in PR #80](https://github.com/BlackMixture/Mix-Studio/pull/80).
+
+The owner controls keys and testing. Other profiles can use the shared provider and incur costs. Keys saved in Preferences are stored as plain text in `data/settings.json` and may be included in recovery snapshots. Protect those files. Alternatively, set `OPENAI_API_KEY` or `GEMINI_API_KEY` (`GOOGLE_API_KEY` is also recognized) in the server environment. Clearing a saved key leaves any environment key active.
+
 ## Hardware and VRAM
 
 Mix Studio does not enforce a VRAM cutoff. Its ratings describe guided routes for the curated defaults, not guarantees that every resolution or duration will fit.
