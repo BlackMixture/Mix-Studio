@@ -37,6 +37,8 @@ Windows with NVIDIA supports the full curated workflow set. Linux with NVIDIA is
 
 For manual Git setup, detailed VRAM guidance, shared-model discovery, phone access, troubleshooting, and uninstall behavior, see **[Installation and operations](docs/installation-and-operations.md)**. Do not use GitHub's **Download ZIP** if you want in-app updates.
 
+Prefer a built-in engine? [Mix Studio Standalone for Windows](https://www.patreon.com/posts/179332370) is an unsigned beta for paid Patreon members. [Reuse existing models and continue an edit](docs/installation-and-operations.md#trying-standalone-on-windows).
+
 ## Features
 
 | Workspace | Highlights |
@@ -105,7 +107,7 @@ Flux 2 Klein, Qwen Image Edit, Krea 2 Identity Edit, and Krea 2 Remix in one wor
 
 ### Video
 
-MiniMax H3, LTX 2.5, LTX 2.3, Director, Face ID, LTX Edit, 10Eros, Wan 2.2, and SCAIL 2 controls. LTX 2.5 uses the official distilled transformer, Gemma 4 prompt stack, separate audio/video VAEs, and a 24 fps two-stage workflow. H3 Reference mode accepts images, videos, and audio; its separate Ref2VA model is downloaded only when that mode is used. Wan Animate 2 combines a character image with a performance video, carrying across body motion, expression, source timing, and audio with the official six-step LightX2V workflow; longer clips run as bounded sequential passes with native motion cursors and are joined automatically.
+MiniMax H3, LTX 2.5, LTX 2.3, Director, Face ID, LTX Edit, 10Eros, Wan 2.2, and SCAIL 2 controls. H3 Reference accepts images, videos, and audio. Wan Animate 2 transfers a performance to a character image and keeps the source audio.
 
 ![LTX 2.3 video workspace with motion prompt, last frame, and audio waveform](docs/download/mix-studio-video.png)
 
@@ -129,7 +131,7 @@ Inspect a result, navigate its group, review metadata, and send it into another 
 
 ### Upscale comparison
 
-Synchronized pan and zoom with a movable before-and-after divider.
+In **Library**, open an upscale or a same-shape edit with a saved source. Choose **Compare** and zoom in. Tap a view or press **A** for Original, **B** for the result, or **S** for Split. Your crop and divider position stay in place.
 
 ![Detail comparison viewer with reveal divider](docs/download/mix-studio-compare.png)
 
@@ -147,9 +149,9 @@ ComfyUI connection, hardware guidance, discovered models, and dependency checks.
 
 ## Updates
 
-Open the side menu and choose **Update app**. Mix Studio installs a fast-forward update when its Git checkout is clean and both the Mix Studio and ComfyUI queues are idle. Your machine settings, profiles, gallery, and generated media are kept outside the tracked application files.
+Choose **Update app** from the side menu when your Git checkout is clean and both queues are idle. Updates preserve your settings, profiles, and Library.
 
-Published releases appear in the in-app **Updates inbox** with their release notes. Server updates restart Mix Studio automatically; interface-only updates reload without a server restart.
+Read the release notes and replay Highlights in the **Updates inbox**. Stable updates use published GitHub releases.
 
 For update requirements, recovery behavior, and the maintainer release process, see **[Installation and operations](docs/installation-and-operations.md#updating)**.
 

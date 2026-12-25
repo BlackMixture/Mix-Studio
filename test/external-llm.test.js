@@ -474,8 +474,8 @@ test('external Smart planning keeps its full output budget and gives local API m
     serverSource.indexOf('async function requestSmartPlan'),
     serverSource.indexOf('const smartPlanRequests = new Map'),
   );
-  assert.match(smartBlock, /externalLlmStructuredRequest\(\{[\s\S]*maxTokens: 8192,[\s\S]*\['ollama', 'lmstudio'\]\.includes\(provider\.provider\) \? 45 \* 60_000 : 10 \* 60_000,/);
-  assert.match(externalLlmSource, /const timeoutCeilingMs = \['ollama', 'lmstudio'\]\.includes\(provider\) \? 90 \* 60_000 : 15 \* 60_000/);
+  assert.match(smartBlock, /externalLlmStructuredRequest\(\{[\s\S]*maxTokens: 8192,[\s\S]*\['ollama', 'lmstudio', 'openai-compatible'\]\.includes\(provider\.provider\) \? 45 \* 60_000 : 10 \* 60_000,/);
+  assert.match(externalLlmSource, /const timeoutCeilingMs = \['ollama', 'lmstudio', 'openai-compatible'\]\.includes\(provider\) \? 90 \* 60_000 : 15 \* 60_000/);
 });
 
 test('server preserves ordered H3 first and last frames for external and local prompt vision', () => {
@@ -515,4 +515,114 @@ test('server preserves ordered H3 first and last frames for external and local p
   assert.match(revisionBlock, /const endImageName = String\(body\.endImageName/);
   assert.match(revisionBlock, /\[hasFirstFrame \? imageName : null, hasLastFrame \? \(endImageName/);
   assert.match(revisionBlock, /imageNames: revisionImageNames/);
+});
+
+test('OpenAI-compatible endpoints use a canonical v1 path and reject unsafe input', () => {
+  const { normalizeOpenAiCompatibleUrl } = require('../lib/external-llm');
+  for (const input of ['http://localhost:8000', 'http://localhost:8000/v1/', 'http://localhost:8000/v1/chat/completions']) {
+    assert.equal(normalizeOpenAiCompatibleUrl(input), 'http://localhost:8000/v1');
+  }
+  assert.equal(normalizeOpenAiCompatibleUrl('https://server.example/llama/v1'), 'https://server.example/llama/v1');
+  assert.equal(normalizeOpenAiCompatibleUrl('http://[::1]:8080'), 'http://[::1]:8080/v1');
+  for (const bad of [
+    'file:///tmp/key', 'http://public.example', 'http://localhost.example:8000',
+    'https://user:key@server.example', 'http://localhost:8000?key=abc', 'https://server.example/#key',
+    'https://server.example/../v1', 'https://server.example/%2e%2e/v1', 'https://169.254.169.254/latest',
+    'https://metadata.google.internal', 'https://server.example/\nother',
+  ]) assert.throws(() => normalizeOpenAiCompatibleUrl(bad), /HTTP/);
+  assert.throws(() => externalLlmProviderConfig({
+    externalLlmProvider: 'openai-compatible', externalLlmOpenAiCompatibleUrl: 'http://invalid.example',
+  }), /HTTP/);
+});
+
+test('the compatible provider never inherits cloud credentials and keys follow only their saved endpoint', () => {
+  const { compatibleKeyUpdate } = require('../lib/external-llm');
+  const original = {
+    externalLlmProvider: 'openai-compatible',
+    externalLlmOpenAiCompatibleUrl: 'http://127.0.0.1:8000/v1',
+    externalLlmOpenAiCompatibleModel: 'test-vision',
+    externalLlmOpenAiApiKey: 'cloud-token',
+    externalLlmGeminiApiKey: 'gemini-token',
+  };
+  assert.equal(externalLlmProviderConfig(original).apiKey, '');
+  assert.equal(normalizeExternalLlmSettings(original).externalLlmLocalProvider, 'openai-compatible');
+  const update = { externalLlmOpenAiCompatibleUrl: original.externalLlmOpenAiCompatibleUrl, externalLlmOpenAiCompatibleApiKey: 'custom-token' };
+  const saved = { ...original, ...compatibleKeyUpdate(original, update) };
+  assert.equal(externalLlmProviderConfig(saved).apiKey, 'custom-token');
+  assert.equal(compatibleKeyUpdate(saved, {}).externalLlmOpenAiCompatibleApiKey, 'custom-token');
+  assert.equal(compatibleKeyUpdate(saved, { clearExternalLlmOpenAiCompatibleApiKey: true }).externalLlmOpenAiCompatibleApiKey, '');
+  for (const url of ['https://new-server.example/v1', 'http://127.0.0.1:8000/another/v1']) {
+    const next = { externalLlmOpenAiCompatibleUrl: url };
+    assert.equal(compatibleKeyUpdate(saved, next).externalLlmOpenAiCompatibleApiKey, '');
+    assert.throws(() => compatibleKeyUpdate(saved, { ...update, ...next }), /separate token/);
+    assert.throws(() => externalLlmProviderConfig({ ...saved, ...next }), /separate token/);
+  }
+  for (const token of ['cloud-token', 'gemini-token', 'Bearer key', 'bad\nheader']) {
+    assert.throws(() => compatibleKeyUpdate(saved, { ...update, externalLlmOpenAiCompatibleApiKey: token }), /token/);
+  }
+});
+
+test('OpenAI-compatible chat uses ordered inline images, an independent optional token, and no redirects', async () => {
+  for (const apiKey of ['', 'test-token']) {
+    let calls = 0;
+    const text = await externalLlmRequest({
+      provider: 'openai-compatible', model: 'vision', baseUrl: 'http://127.0.0.1:8000/v1', apiKey,
+      instruction: 'Describe these images.', userInput: 'Compare them.',
+      images: [{ data: Buffer.from('one') }, { data: Buffer.from('two') }],
+      fetchImpl: async (url, init) => {
+        ++calls;
+        assert.equal(url, 'http://127.0.0.1:8000/v1/chat/completions');
+        assert.equal(init.redirect, 'error');
+        assert.equal(init.headers.Authorization, apiKey ? 'Bearer test-token' : undefined);
+        const body = JSON.parse(init.body);
+        assert.equal(body.model, 'vision');
+        assert.equal(body.messages[0].content, 'Describe these images.');
+        assert.deepEqual(body.messages[1].content.slice(1).map((part) => part.image_url.url),
+          ['data:image/png;base64,b25l', 'data:image/png;base64,dHdv']);
+        return jsonResponse({ choices: [{ message: { content: 'Two illustrations' } }] });
+      },
+    });
+    assert.equal(calls, 1);
+    assert.equal(text, 'Two illustrations');
+  }
+});
+
+test('compatible Smart uses response_format for text and a schema in instructions with vision', async () => {
+  for (const vision of [false, true]) {
+    const schema = { type: 'object', properties: { title: { type: 'string' } } };
+    const result = await externalLlmStructuredRequest({
+      provider: 'openai-compatible', model: 'vision', baseUrl: 'http://localhost:8000',
+      schema, userInput: 'Plan a scene.', image: vision ? { data: Buffer.from('one') } : null,
+      fetchImpl: async (url, init) => {
+        const body = JSON.parse(init.body);
+        if (vision) {
+          assert.equal(body.response_format, undefined);
+          assert.ok(body.messages[0].content.includes(JSON.stringify(schema)));
+          assert.equal(body.messages[1].content[1].type, 'image_url');
+        } else {
+          assert.deepEqual(body.response_format.json_schema.schema, schema);
+          assert.equal(body.messages[1].content, 'Plan a scene.');
+        }
+        return jsonResponse({ choices: [{ message: { content: '{"title":"Winter"}' } }] });
+      },
+    });
+    assert.equal(result.title, 'Winter');
+  }
+});
+
+test('a compatible provider cannot reflect the bearer token in a failure or response', async () => {
+  const options = {
+    provider: 'openai-compatible', model: 'vision', baseUrl: 'http://localhost:8000', apiKey: 'private-token',
+  };
+  for (const fetchImpl of [
+    async () => jsonResponse({ error: 'Bearer private-token' }, 401),
+    async () => { throw new Error('Bad header Bearer private-token'); },
+  ]) await assert.rejects(externalLlmRequest({ ...options, fetchImpl }), (error) => {
+    assert.doesNotMatch(error.message, /private-token/);
+    assert.match(error.message, /OpenAI-compatible/);
+    return true;
+  });
+  assert.equal(await externalLlmRequest({
+    ...options, fetchImpl: async () => jsonResponse({ choices: [{ message: { content: 'Bearer private-token' } }] }),
+  }), 'Bearer [redacted]');
 });

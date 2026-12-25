@@ -152,6 +152,7 @@ const {
   externalLlmStructuredRequest,
   normalizeExternalLlmSettings,
   normalizeLmStudioUrl,
+  compatibleKeyUpdate,
   normalizeOllamaUrl,
   parseStructuredText,
 } = require('./lib/external-llm');
@@ -604,6 +605,8 @@ const DEFAULT_SETTINGS = {
   externalLlmOllamaModel: EXTERNAL_LLM_DEFAULTS.externalLlmOllamaModel,
   externalLlmLmStudioUrl: EXTERNAL_LLM_DEFAULTS.externalLlmLmStudioUrl,
   externalLlmLmStudioModel: EXTERNAL_LLM_DEFAULTS.externalLlmLmStudioModel,
+  externalLlmOpenAiCompatibleModel: EXTERNAL_LLM_DEFAULTS.externalLlmOpenAiCompatibleModel,
+  externalLlmOpenAiCompatibleUrl: EXTERNAL_LLM_DEFAULTS.externalLlmOpenAiCompatibleUrl,
   externalLlmImageRevise: true,
   externalLlmImageEnhance: true,
   externalLlmVideoRevise: true,
@@ -690,12 +693,15 @@ function settingsResponse() {
     externalLlmGeminiApiKeyConfigured: !!String(settings.externalLlmGeminiApiKey || process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || '').trim(),
     externalLlmOpenAiApiKeyStored: !!String(settings.externalLlmOpenAiApiKey || '').trim(),
     externalLlmGeminiApiKeyStored: !!String(settings.externalLlmGeminiApiKey || '').trim(),
+    externalLlmOpenAiCompatibleApiKeyStored: !!settings.externalLlmOpenAiCompatibleApiKey,
     appRestartRequired: settingsRequireAppRestart(),
     gpuVendor: setupHardwareProfile(setupHardwareSnapshot || {}).gpuVendor || '',
   });
   delete response.hfToken;
   delete response.externalLlmOpenAiApiKey;
   delete response.externalLlmGeminiApiKey;
+  delete response.externalLlmOpenAiCompatibleApiKey;
+  delete response.externalLlmOpenAiCompatibleApiKeyUrl;
   return response;
 }
 
@@ -3592,6 +3598,16 @@ function finishExternalPromptPreflight(entry) {
   broadcast('queueChanged', { profileId: entry.profileId });
 }
 
+function promptImageMimeType(name) {
+  const ext = path.extname(name.split('/').pop()).toLowerCase();
+  const mimeType = {
+    '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg',
+    '.webp': 'image/webp', '.gif': 'image/gif',
+  }[ext];
+  if (!mimeType) throw new Error('External prompt vision supports PNG, JPEG, WebP, or GIF references');
+  return mimeType;
+}
+
 async function externalPromptImage(imageName, profileId) {
   const name = String(imageName || '').trim();
   if (!name) return null;
@@ -3599,12 +3615,7 @@ async function externalPromptImage(imageName, profileId) {
   if (catalogedAsset && (catalogedAsset.profileId !== profileId || catalogedAsset.deletedAt)) {
     throw new Error('The selected reference image is unavailable');
   }
-  const ext = path.extname(name.split('/').pop()).toLowerCase();
-  const mimeType = {
-    '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg',
-    '.webp': 'image/webp', '.gif': 'image/gif',
-  }[ext];
-  if (!mimeType) throw new Error('External prompt vision supports PNG, JPEG, WebP, or GIF references');
+  const mimeType = promptImageMimeType(name);
   const local = inputAssetPath(INPUTS, name);
   try {
     const stat = await fsp.stat(local);
@@ -3617,6 +3628,7 @@ async function externalPromptImage(imageName, profileId) {
   const filename = parts.pop();
   const subfolder = parts.join('/');
   const response = await comfyFetch(`/view?filename=${encodeURIComponent(filename)}&subfolder=${encodeURIComponent(subfolder)}&type=input`);
+  if (!response.ok) throw new Error('The selected reference image is unavailable');
   const data = Buffer.from(await response.arrayBuffer());
   if (data.length > MAX_EXTERNAL_LLM_IMAGE_BYTES) throw new Error('The reference image is larger than the 20 MB external prompt limit');
   return { data, mimeType };
@@ -4141,7 +4153,7 @@ async function requestSmartPlan(provider, prompt, references, profileId, onProgr
     schema: SMART_PLAN_SCHEMA,
     schemaName: 'mix_studio_smart_plan',
     maxTokens: 8192,
-    timeoutMs: ['ollama', 'lmstudio'].includes(provider.provider) ? 45 * 60_000 : 10 * 60_000,
+    timeoutMs: ['ollama', 'lmstudio', 'openai-compatible'].includes(provider.provider) ? 45 * 60_000 : 10 * 60_000,
   });
 }
 
@@ -7170,7 +7182,7 @@ async function handleApiRequest(req, res, url) {
     if (req.usedDefaultProfile) {
       res.setHeader('Set-Cookie', profileCookie(signProfileId(profile.id, AUTH_SECRET), 60 * 60 * 24 * 365));
     }
-    return json(res, 200, { profile: publicProfile(profile, db) });
+    return json(res, 200, { profile: publicProfile(profile, db), externalLlmProvider: settings.externalLlmProvider });
   }
   if (route === '/api/profiles' && req.method === 'GET') {
     const remote = !isLoopbackRequest(req);
@@ -7379,7 +7391,8 @@ async function handleApiRequest(req, res, url) {
     const done = comfyLifecycle.reserve();
     req.releaseComfyLifecycle = done;
     try {
-      if (MANAGED_GENERATION_ROUTES.has(route)) await comfyLifecycle.ensure();
+      const providerImagePrompt = route === '/api/imageprompt' && settings.externalLlmProvider !== 'local';
+      if (MANAGED_GENERATION_ROUTES.has(route) && !providerImagePrompt) await comfyLifecycle.ensure();
       else await comfyLifecycle.synchronize(() => {});
     }
     catch (error) { done(); return json(res, 409, { error: error.message }); }
@@ -8197,6 +8210,10 @@ async function handleApiRequest(req, res, url) {
       catch (error) { return json(res, 400, { error: String(error.message || error) }); }
     }
     const changesExternalLlm = body.clearExternalLlmOpenAiApiKey === true
+      || body.clearExternalLlmOpenAiCompatibleApiKey === true
+      || !!body.externalLlmOpenAiCompatibleApiKey
+      || ['externalLlmOpenAiCompatibleUrl', 'externalLlmOpenAiCompatibleModel']
+        .some((key) => body[key] !== undefined && body[key] !== settings[key])
       || body.clearExternalLlmGeminiApiKey === true
       || ['externalLlmOpenAiApiKey', 'externalLlmGeminiApiKey'].some((key) => typeof body[key] === 'string' && body[key].trim())
       || ['externalLlmProvider', 'externalLlmLocalProvider', 'externalLlmExternalProvider', 'externalLlmOpenAiModel', 'externalLlmGeminiModel', 'externalLlmOllamaUrl', 'externalLlmOllamaModel', 'externalLlmLmStudioUrl', 'externalLlmLmStudioModel']
@@ -8222,8 +8239,23 @@ async function handleApiRequest(req, res, url) {
     if ((changesExternalLlm || changesLocalPromptAi || changesH3ModelVariant) && !isAdmin()) {
       return json(res, 403, { error: 'Only the owner profile can change the shared prompt AI settings or shared H3 model settings' });
     }
+    // Validate the complete update before mutating any settings. Binding metadata
+    // is server-only and never accepted from the client.
+    if (isAdmin()) {
+      try {
+        const auth = compatibleKeyUpdate(settings, body);
+        if (auth.externalLlmOpenAiCompatibleApiKey &&
+            [process.env.OPENAI_API_KEY, process.env.GEMINI_API_KEY, process.env.GOOGLE_API_KEY].includes(auth.externalLlmOpenAiCompatibleApiKey)) {
+          return json(res, 400, { error: 'Use a separate token for this server.' });
+        }
+        Object.assign(settings, auth);
+      } catch (error) { return json(res, 400, { error: error.message }); }
+      if (typeof body.externalLlmOpenAiCompatibleModel === 'string') {
+        settings.externalLlmOpenAiCompatibleModel = body.externalLlmOpenAiCompatibleModel.trim();
+      }
+    }
     for (const key of Object.keys(DEFAULT_SETTINGS)) {
-      if (key === 'exportDir') continue;
+      if (key === 'exportDir' || key.startsWith('externalLlmOpenAiCompatible')) continue;
       if (typeof body[key] === 'string' && body[key].trim()) settings[key] = body[key].trim();
     }
     if (typeof body.krea2ModelVariant === 'string') {
@@ -10872,19 +10904,48 @@ async function handleApiRequest(req, res, url) {
     return json(res, 200, { prompt });
   }
 
+  if (route === '/api/imageprompt' && req.method === 'GET') {
+    // Return only the destination shown to the user, never its credentials.
+    const { provider, label, model, baseUrl = '' } = configuredExternalLlm();
+    res.setHeader('Cache-Control', 'no-store');
+    return json(res, 200, { provider, label, model, baseUrl });
+  }
+
   if (route === '/api/imageprompt' && req.method === 'POST') {
     const body = await readJsonBody(req);
-    let comfyName = '';
-    if (body.id) {
-      const item = db.items.find((it) => it.id === body.id && it.profileId === req.profile.id);
-      if (!item) return json(res, 404, { error: 'Image not found' });
-      const buf = await fsp.readFile(path.join(IMAGES, item.file));
-      comfyName = await uploadToComfy(buf, `ks_prompt_${item.id}.png`);
-    } else if (body.imageName) {
-      comfyName = String(body.imageName);
+    const target = configuredExternalLlm();
+    const local = target.provider === 'local';
+    const destination = body.destination;
+    // Older clients only requested ComfyUI. Never upgrade them to an upload.
+    if ((!destination && !local) || (destination &&
+        (destination.provider !== target.provider || destination.model !== target.model
+          || destination.baseUrl !== (target.baseUrl || '')))) {
+      return json(res, 409, { error: 'Prompt AI changed. Select Image to prompt again to review the destination.' });
     }
-    if (!comfyName) return json(res, 400, { error: 'Upload an image first' });
-    const raw = await suggestImagePrompt(comfyName, Math.floor(Math.random() * 2 ** 31), req.profile.id);
+    let imageName = String(body.imageName || '').trim();
+    let image;
+    if (body.id) {
+      const item = galleryView(db, isPrivateUnlocked(req)).items.find((it) => it.id === body.id && it.profileId === req.profile.id);
+      if (!item) return json(res, 404, { error: 'Image not found' });
+      const file = path.join(IMAGES, item.file);
+      if (!local && (await fsp.stat(file)).size > MAX_EXTERNAL_LLM_IMAGE_BYTES) {
+        return json(res, 413, { error: 'The image exceeds the 20 MB prompt limit' });
+      }
+      const data = await fsp.readFile(file);
+      if (local) imageName = await uploadToComfy(data, `ks_prompt_${item.id}.png`);
+      else image = { data, mimeType: promptImageMimeType(item.file) };
+    } else if (!imageName) {
+      return json(res, 400, { error: 'Upload an image first' });
+    }
+    const raw = local
+      ? await suggestImagePrompt(imageName, Math.floor(Math.random() * 2 ** 31), req.profile.id)
+      : await externalLlmRequest({
+        ...target,
+        instruction: IMAGE_RECREATION_INSTRUCTION,
+        userInput: 'Write a prompt for this image.',
+        image: image || await externalPromptImage(imageName, req.profile.id),
+        maxTokens: 384,
+      });
     const prompt = cleanEnhancedText(raw, '');
     if (!prompt) return json(res, 500, { error: 'Vision model returned no usable prompt' });
     return json(res, 200, { prompt });

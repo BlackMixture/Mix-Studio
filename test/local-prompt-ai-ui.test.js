@@ -45,7 +45,7 @@ test('local Prompt AI requirements are checked before enhanced generations are s
 
 test('Smart can select ComfyUI, Ollama, or LM Studio as its local prompt source', () => {
   assert.match(html, /id="setExternalLlmLocalProvider"[\s\S]*value="local">ComfyUI[\s\S]*value="ollama">Ollama[\s\S]*value="lmstudio">LM Studio/);
-  assert.match(app, /\['local', 'openai', 'gemini', 'ollama', 'lmstudio'\]\.includes\(settings\.externalLlmProvider\)/);
+  assert.match(app, /\['local', 'openai', 'gemini', 'ollama', 'lmstudio', 'openai-compatible'\]\.includes\(settings\.externalLlmProvider\)/);
   assert.match(server, /function requestSmartPlan\([\s\S]*Building Smart plan with the local model/);
   assert.match(server, /imageNames: references\.map\(\(reference\) => reference\.name\)/);
   assert.match(server, /provider\.provider === 'local'[\s\S]*queueTextEnhancement\(/);
@@ -67,4 +67,30 @@ test('Prompt AI uses one Local or External switch with contextual provider dropd
   assert.match(html, /data-prompt-ai-mode-panel="external"[^>]*hidden[\s\S]*id="setExternalLlmExternalProvider"/);
   assert.match(app, /function setPromptAiProvider\(provider\)/);
   assert.match(app, /promptAiModeSwitch[\s\S]{0,500}setExternalLlmLocalProvider[\s\S]{0,200}setExternalLlmExternalProvider/);
+});
+
+test('startup loads the active provider without opening Preferences and skips unused Edit enhancement', () => {
+  assert.match(server, /profile: publicProfile\(profile, db\), externalLlmProvider: settings\.externalLlmProvider/);
+  assert.match(app, /await api\('\/api\/me'\)[\s\S]{0,180}\$\('#setExternalLlmProvider'\)\.value = me\.externalLlmProvider/);
+  const setup = app.slice(app.indexOf('function generationSetupComponents()'), app.indexOf('function missingSetupComponents('));
+  const edit = setup.slice(setup.indexOf("if (state.view === 'edit')"), setup.indexOf('if (usingQwen21())'));
+  assert.match(edit, /state.editEngine/);
+  assert.doesNotMatch(edit, /promptai/);
+});
+
+test('OpenAI-compatible prompt controls bind to owner settings and keep voice separate', () => {
+  assert.match(html, /value="openai-compatible">OpenAI-compatible/);
+  for (const field of ['Url', 'Model', 'ApiKey']) {
+    const control = 'setExternalLlmOpenAiCompatible' + field;
+    assert.ok(html.includes('id="' + control + '"'));
+    assert.ok(app.includes("$('#" + control + "').value"));
+  }
+  assert.match(html, /id="setExternalLlmOpenAiCompatibleApiKey" type="password"/);
+  assert.match(app, /'setExternalLlmOpenAiCompatibleApiKey',[\s\S]{0,100}disabled = readonly/);
+  assert.match(server, /delete response\.externalLlmOpenAiCompatibleApiKey;/);
+  assert.match(server, /delete response\.externalLlmOpenAiCompatibleApiKeyUrl;/);
+  assert.match(server, /if \(isAdmin\(\)\) \{\s*try \{\s*const auth = compatibleKeyUpdate\(settings, body\)/);
+  const voice = server.slice(server.indexOf('async function transcribeSmartAudio'), server.indexOf('function externalPromptStatus'));
+  assert.match(voice, /api\.openai\.com\/v1\/audio\/transcriptions/);
+  assert.doesNotMatch(voice, /CompatibleApiKey|openai-compatible/);
 });

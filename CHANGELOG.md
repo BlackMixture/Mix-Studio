@@ -4,6 +4,18 @@
 
 No pending changes.
 
+## 1.3.1 - 2026-12-25
+
+### Holiday update
+
+- Use your own OpenAI-compatible Chat Completions server for Prompt AI. Thanks to [@bmxmarine](https://github.com/BlackMixture/Mix-Studio/pull/80) for the original contribution. [Connect a model](docs/installation-and-operations.md#choose-a-prompt-model).
+- Review the provider before sending a reference for Image to prompt. Mix Studio remembers the selected provider on startup.
+- Switch between Original, Split, and Edited or Upscaled in Library → Compare. Tap a view or use A, S, and B. Zoom and pan stay aligned, and Split remembers the divider position.
+- Open a same-shape edit at the detail you were inspecting in the viewer. Escape returns you to it. The original preview follows your zoom when the images match.
+- Try a comparison directly in Highlights. The second highlight links to the optional Windows Standalone member beta. This edition continues to use ComfyUI.
+- Get more specific guidance when a generation runs out of memory. See [Installation and operations](docs/installation-and-operations.md) for recovery steps.
+- Existing experimental scenes now open in the shared gallery preview. Mobile highlights preserve the full frame.
+
 ## 1.3.0 - 2026-09-24
 
 ### Experimental photo to 3D

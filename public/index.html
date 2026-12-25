@@ -1820,7 +1820,7 @@
 </div>
 
 <!-- compare -->
-<div class="overlay" id="compare">
+<div class="overlay" id="compare" role="dialog" aria-modal="true" aria-label="Detail comparison">
   <div class="overlay-top compare-top">
     <span class="compare-heading"><strong>Detail comparison</strong><small id="cmpDimensions">Original ↔ Upscaled</small></span>
     <button class="icon-btn" id="cmpClose" aria-label="Close comparison">✕</button>
@@ -1829,16 +1829,19 @@
     <img class="img-a" id="cmpA" alt="original" />
     <div class="compare-upscaled-mask" id="cmpBMask"><img class="img-b" id="cmpB" alt="upscaled" /></div>
     <div class="compare-divider" id="cmpDivider"><span aria-hidden="true"><svg viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="m9 8-4 4 4 4m6-8 4 4-4 4M5 12h14"/></svg></span></div>
-    <span class="compare-tag a">Original</span>
-    <span class="compare-tag b">Upscaled</span>
+    <div class="compare-views" role="group" aria-label="Image view">
+      <button type="button" id="cmpOriginal" data-view="original" aria-pressed="false" aria-keyshortcuts="A" title="Show original (A)">Original</button>
+      <button type="button" id="cmpSplit" data-view="split" aria-pressed="true" aria-keyshortcuts="S" title="Show split view (S)">Split</button>
+      <button type="button" id="cmpResult" data-view="result" aria-pressed="false" aria-keyshortcuts="B" title="Show result (B)">Upscaled</button>
+    </div>
   </div>
   <div class="compare-console">
     <div class="compare-console-row">
       <div class="compare-mode" role="group" aria-label="Comparison gesture">
-        <button class="active" id="cmpRevealMode" type="button" aria-pressed="true">
+        <button class="active" id="cmpRevealMode" type="button" aria-pressed="true" aria-label="Reveal" title="Drag the divider in split view">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" d="M12 4v16M8 8 4 12l4 4m8-8 4 4-4 4"/></svg><span>Reveal</span>
         </button>
-        <button id="cmpMoveMode" type="button" aria-pressed="false">
+        <button id="cmpMoveMode" type="button" aria-pressed="false" aria-label="Move" title="Pan the zoomed image">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="m12 3 3 3-3 3M12 3v6m9 3-3-3-3 3m6 0h-6m-3 9-3-3 3-3m0 6v-6M3 12l3 3 3-3m-6 0h6"/></svg><span>Move</span>
         </button>
       </div>
@@ -3025,6 +3028,7 @@
                     <option value="local">ComfyUI</option>
                     <option value="ollama">Ollama</option>
                     <option value="lmstudio">LM Studio</option>
+                    <option value="openai-compatible">OpenAI-compatible</option>
                   </select>
                 </div>
                 <div class="external-llm-provider local-prompt-ai-settings" id="localPromptAiSettings" data-external-llm-provider="local">
@@ -3090,6 +3094,24 @@
                   </div>
                   <p class="external-llm-field-note">Start the local server in LM Studio’s Developer tab. Vision references require a loaded vision-capable model.</p>
                 </div>
+                <div class="external-llm-provider" data-external-llm-provider="openai-compatible" hidden>
+                  <div class="field">
+                    <label for="setExternalLlmOpenAiCompatibleUrl">Server URL</label>
+                    <input id="setExternalLlmOpenAiCompatibleUrl" type="url" inputmode="url" autocomplete="off" spellcheck="false" placeholder="http://127.0.0.1:8000/v1" aria-describedby="compatibleServerHint" />
+                  </div>
+                  <div class="field">
+                    <label for="setExternalLlmOpenAiCompatibleModel">Model ID</label>
+                    <input id="setExternalLlmOpenAiCompatibleModel" type="text" autocomplete="off" spellcheck="false" placeholder="Copy the model ID from your server" />
+                  </div>
+                  <div class="field">
+                    <label for="setExternalLlmOpenAiCompatibleApiKey">Server token (optional)</label>
+                    <div class="external-llm-secret-row">
+                      <input id="setExternalLlmOpenAiCompatibleApiKey" type="password" autocomplete="new-password" spellcheck="false" aria-describedby="compatibleServerHint" placeholder="Enter token" />
+                      <button class="settings-cache-clear" id="clearExternalLlmOpenAiCompatibleApiKey" type="button" hidden>Clear</button>
+                    </div>
+                  </div>
+                  <p id="compatibleServerHint" class="external-llm-field-note">Use a Chat Completions server such as vLLM or llama.cpp. Changing the address clears its token. Use HTTPS outside this computer.</p>
+                </div>
               </div>
 
               <div class="prompt-ai-mode-panel" data-prompt-ai-mode-panel="external" hidden>
@@ -3136,7 +3158,7 @@
                 </div>
               </details>
               <p class="prompt-ai-routing-note"><i aria-hidden="true"></i><span><strong>Routing coverage</strong><small>Image prompts · Video prompts · Smart planner or its local override</small></span></p>
-              <p class="external-llm-privacy">When External is selected, prompts and relevant attached references are sent only to the chosen provider. ComfyUI, Ollama, and LM Studio remain local when their URLs point to the generation machine.</p>
+              <p class="external-llm-privacy">All profiles share this provider. Prompts and relevant images go to the selected server. Choose a server on your generation computer to keep them local.</p>
               <div class="external-llm-test-row">
                 <button class="settings-cache-clear" id="testExternalLlm" type="button">Test connection</button>
                 <span id="externalLlmStatus" role="status" aria-live="polite"></span>
@@ -3879,6 +3901,10 @@
       <span id="updateNoticeEyebrow">What’s new</span>
       <strong id="updateNoticeTitle"></strong>
       <p id="updateNoticeMessage"></p>
+      <a id="updateNoticeStandalone" href="https://www.patreon.com/posts/179332370" target="_blank" rel="noopener noreferrer" hidden>
+        View the beta on Patreon
+        <svg width="15" height="15" viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M6 18 18 6M7 6h11v11"/></svg>
+      </a>
     </div>
     <div class="update-notice-actions">
       <button class="update-notice-install" id="updateNoticeInstall" type="button" hidden>Update now</button>
